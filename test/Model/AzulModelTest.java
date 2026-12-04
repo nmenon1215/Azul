@@ -1,80 +1,72 @@
 package Model;
 
+import org.junit.Assert;
+import org.junit.Test;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
 /**
- * Small dependency-free regression suite for the Azul model.
+ * Regression tests for the Azul model.
  */
-public final class AzulModelTest {
-  private AzulModelTest() {
-  }
-
-  public static void main(String[] args) {
-    supportsTwoToFourPlayers();
-    rejectsUnsupportedPlayerCounts();
-    scoresSimpleBoardPlacements();
-    awardsEndGameBonusesOnceTheWallCompletesSets();
-    enforcesComplicatedBoardUniquenessAndFloorOverflow();
-    capsFloorPenaltyAndReturnsOverflowToTheBowl();
-    takesTheFirstPlayerMarkerAndRefillsFromTheBowl();
-    validatesActionsBeforeMutatingTheState();
-    completesSeededGamesWithBothBoardTypes();
-    System.out.println("AzulModelTest passed");
-  }
-
-  private static void supportsTwoToFourPlayers() {
+public class AzulModelTest {
+  @Test
+  public void supportsTwoToFourPlayers() {
     for (int players = 2; players <= 4; players++) {
       AzulModel model = new AzulModel(players, true, 17L);
-      assertEquals(players, model.getNumPlayers(), "player count");
-      assertEquals(players * 2 + 1, model.getNumFactories(), "factory count");
-      assertEquals(players * 2 + 1, model.getFactories().size(), "factory slots");
+      Assert.assertEquals("player count", players, model.getNumPlayers());
+      Assert.assertEquals("factory count", players * 2 + 1, model.getNumFactories());
+      Assert.assertEquals("factory slots", players * 2 + 1, model.getFactories().size());
       for (Group factory : model.getFactories()) {
-        assertEquals(4, total(factory.getTiles()), "initial tiles per factory");
+        Assert.assertEquals("initial tiles per factory", 4, total(factory.getTiles()));
       }
-      assertEquals(100 - (players * 2 + 1) * 4, total(model.getBag()),
-          "initial bag count");
+      Assert.assertEquals("initial bag count",
+          100 - (players * 2 + 1) * 4, total(model.getBag()));
     }
   }
 
-  private static void rejectsUnsupportedPlayerCounts() {
-    expectThrows(IllegalArgumentException.class, () -> new AzulModel(1));
-    expectThrows(IllegalArgumentException.class, () -> new AzulModel(5));
+  @Test
+  public void rejectsUnsupportedPlayerCounts() {
+    Assert.assertThrows(IllegalArgumentException.class, () -> new AzulModel(1));
+    Assert.assertThrows(IllegalArgumentException.class, () -> new AzulModel(5));
   }
 
-  private static void scoresSimpleBoardPlacements() {
+  @Test
+  public void scoresSimpleBoardPlacements() {
     Board board = new Board(true);
     board.fillPatternLine(0, Tile.BLUE, 1);
-    assertEquals(1, board.resolveScore(), "isolated tile score");
-    assertEquals(Tile.BLUE, board.getWall()[0][0], "blue's row-zero wall cell");
+    Assert.assertEquals("isolated tile score", 1, board.resolveScore());
+    Assert.assertEquals("blue's row-zero wall cell", Tile.BLUE, board.getWall()[0][0]);
 
     board.fillPatternLine(0, Tile.YELLOW, 1);
-    assertEquals(2, board.resolveScore(), "adjacent tile score");
-    assertEquals(3, board.getScore(), "cumulative score");
-    assertTrue(board.calculateBonusPoints() == 0, "incomplete wall has no bonus");
-    assertEquals(95, board.calculatePotentialBonusPoints(),
-        "empty objectives remain available as AI potential");
+    Assert.assertEquals("adjacent tile score", 2, board.resolveScore());
+    Assert.assertEquals("cumulative score", 3, board.getScore());
+    Assert.assertEquals("incomplete wall has no bonus", 0, board.calculateBonusPoints());
+    Assert.assertEquals("empty objectives remain available as AI potential",
+        95, board.calculatePotentialBonusPoints());
   }
 
-  private static void awardsEndGameBonusesOnceTheWallCompletesSets() {
+  @Test
+  public void awardsEndGameBonusesOnceTheWallCompletesSets() {
     Board rowBoard = new Board(true);
     for (Tile tile : new Tile[] {
         Tile.BLUE, Tile.YELLOW, Tile.RED, Tile.BLACK, Tile.ICE}) {
       rowBoard.fillPatternLine(0, tile, 1);
       rowBoard.resolveScore();
     }
-    assertEquals(2, rowBoard.calculateBonusPoints(), "completed row bonus");
+    Assert.assertEquals("completed row bonus", 2, rowBoard.calculateBonusPoints());
 
     Board colorBoard = new Board(true);
     for (int line = 0; line < 5; line++) {
       colorBoard.fillPatternLine(line, Tile.BLUE, line + 1);
     }
     colorBoard.resolveScore();
-    assertEquals(10, colorBoard.calculateBonusPoints(), "completed color bonus");
+    Assert.assertEquals("completed color bonus", 10, colorBoard.calculateBonusPoints());
   }
 
-  private static void enforcesComplicatedBoardUniquenessAndFloorOverflow() {
+  @Test
+  public void enforcesComplicatedBoardUniquenessAndFloorOverflow() {
     Board board = new Board(false);
     for (int line = 0; line < 5; line++) {
       board.fillPatternLine(line, Tile.BLUE, line + 1);
@@ -84,28 +76,29 @@ public final class AzulModelTest {
 
     board.fillPatternLine(0, Tile.BLUE, 1);
     board.resolveScore();
-    assertEquals(1, board.getFloorLineCount(),
-        "unplaceable completed line moves to floor");
-    assertEquals(5, countColor(board.getWall(), Tile.BLUE),
-        "complicated board keeps one blue per row and column");
-    assertEquals(10, board.calculateBonusPoints(),
-        "five blues earn the color bonus");
-    expectThrows(IllegalArgumentException.class,
+    Assert.assertEquals("unplaceable completed line moves to floor",
+        1, board.getFloorLineCount());
+    Assert.assertEquals("complicated board keeps one blue per row and column",
+        5, countColor(board.getWall(), Tile.BLUE));
+    Assert.assertEquals("five blues earn the color bonus", 10, board.calculateBonusPoints());
+    Assert.assertThrows(IllegalArgumentException.class,
         () -> board.setWallPlacement(0, 0, 1));
   }
 
-  private static void capsFloorPenaltyAndReturnsOverflowToTheBowl() {
+  @Test
+  public void capsFloorPenaltyAndReturnsOverflowToTheBowl() {
     Board board = new Board(false);
     board.fillPatternLine(Board.FLOOR_LINE, Tile.RED, 10);
-    assertEquals(7, board.getFloorLineCount(), "floor capacity");
-    assertEquals(-14, board.getFloorPenalty(), "maximum floor penalty");
+    Assert.assertEquals("floor capacity", 7, board.getFloorLineCount());
+    Assert.assertEquals("maximum floor penalty", -14, board.getFloorPenalty());
     Map<Tile, Integer> discarded = board.resolveRound();
-    assertEquals(10, discarded.get(Tile.RED).intValue(), "floor and overflow discards");
-    assertEquals(0, board.getScore(), "score cannot fall below zero");
-    assertEquals(0, board.getFloorLineCount(), "floor clears after round");
+    Assert.assertEquals("floor and overflow discards", 10, discarded.get(Tile.RED).intValue());
+    Assert.assertEquals("score cannot fall below zero", 0, board.getScore());
+    Assert.assertEquals("floor clears after round", 0, board.getFloorLineCount());
   }
 
-  private static void takesTheFirstPlayerMarkerAndRefillsFromTheBowl() {
+  @Test
+  public void takesTheFirstPlayerMarkerAndRefillsFromTheBowl() {
     AzulModel model = new AzulModel(2, true, 31L);
     Map<Tile, Integer> firstFactory = model.getFactories().get(0).getTiles();
     Tile factoryColor = firstColorWithTiles(firstFactory);
@@ -114,35 +107,37 @@ public final class AzulModelTest {
     Tile centerColor = firstColorWithTiles(model.getCenter());
     int centerColorCount = model.getCenter().get(centerColor);
     model.takeFromCenter(centerColor, Board.FLOOR_LINE);
-    assertEquals(centerColorCount + 1,
-        model.getPlayerBoard(1).getFloorLineCount(),
-        "marker and drafted tiles occupy floor spaces");
+    Assert.assertEquals("marker and drafted tiles occupy floor spaces",
+        centerColorCount + 1,
+        model.getPlayerBoard(1).getFloorLineCount());
 
     for (int round = 0; round < 6; round++) {
       drainRound(model);
       model.finishRound();
       if (round == 0) {
-        assertEquals(1, model.getStartingPlayer(), "marker owner starts next round");
-        assertEquals(1, model.getCurrentPlayer(), "next round begins with marker owner");
+        Assert.assertEquals("marker owner starts next round", 1, model.getStartingPlayer());
+        Assert.assertEquals("next round begins with marker owner", 1, model.getCurrentPlayer());
       }
     }
-    assertEquals(7, model.getRoundNumber(), "rounds continue after partial refills");
-    assertTrue(!model.isGameOver(), "floor-only play does not complete the game");
-    assertTrue(total(model.getBag()) > 0, "bowl tiles refill the empty bag");
+    Assert.assertEquals("rounds continue after partial refills", 7, model.getRoundNumber());
+    Assert.assertFalse("floor-only play does not complete the game", model.isGameOver());
+    Assert.assertTrue("bowl tiles refill the empty bag", total(model.getBag()) > 0);
   }
 
-  private static void validatesActionsBeforeMutatingTheState() {
+  @Test
+  public void validatesActionsBeforeMutatingTheState() {
     AzulModel model = new AzulModel(2, true, 47L);
     Group before = model.getFactories().get(0);
     Tile color = firstColorWithTiles(before.getTiles());
-    expectThrows(IllegalArgumentException.class,
+    Assert.assertThrows(IllegalArgumentException.class,
         () -> model.takeFromFactory(0, color, 5));
-    assertEquals(total(before.getTiles()),
-        total(model.getFactories().get(0).getTiles()),
-        "invalid draft leaves factory unchanged");
+    Assert.assertEquals("invalid draft leaves factory unchanged",
+        total(before.getTiles()),
+        total(model.getFactories().get(0).getTiles()));
   }
 
-  private static void completesSeededGamesWithBothBoardTypes() {
+  @Test
+  public void completesSeededGamesWithBothBoardTypes() {
     for (int players = 2; players <= 4; players++) {
       for (boolean simple : new boolean[] {true, false}) {
         long seed = players * 100L + (simple ? 1 : 2);
@@ -177,13 +172,13 @@ public final class AzulModelTest {
           model.finishRound();
         }
 
-        assertTrue(model.isGameOver(), "seeded game reaches a terminal state");
+        Assert.assertTrue("seeded game reaches a terminal state", model.isGameOver());
         for (int player = 0; player < model.getNumPlayers(); player++) {
           assertUniqueRowsAndColumns(model.getPlayerBoard(player).getWall());
           int score = model.getPlayerBoard(player).getScore();
-          assertTrue(score >= 0, "final score is nonnegative");
-          assertEquals(score, model.getPotentialScore(player),
-              "final potential score does not duplicate bonuses");
+          Assert.assertTrue("final score is nonnegative", score >= 0);
+          Assert.assertEquals("final potential score does not duplicate bonuses",
+              score, model.getPotentialScore(player));
         }
       }
     }
@@ -225,12 +220,12 @@ public final class AzulModelTest {
       for (int first = 0; first < 5; first++) {
         for (int second = first + 1; second < 5; second++) {
           if (wall[row][first] != null) {
-            assertTrue(wall[row][first] != wall[row][second],
-                "wall row contains unique colors");
+            Assert.assertNotEquals("wall row contains unique colors",
+                wall[row][first], wall[row][second]);
           }
           if (wall[first][row] != null) {
-            assertTrue(wall[first][row] != wall[second][row],
-                "wall column contains unique colors");
+            Assert.assertNotEquals("wall column contains unique colors",
+                wall[first][row], wall[second][row]);
           }
         }
       }
@@ -284,37 +279,5 @@ public final class AzulModelTest {
       }
     }
     return count;
-  }
-
-  private static void assertEquals(Object expected, Object actual, String message) {
-    if (expected == null ? actual != null : !expected.equals(actual)) {
-      throw new AssertionError(message + ": expected " + expected + ", got " + actual);
-    }
-  }
-
-  private static void assertEquals(int expected, int actual, String message) {
-    if (expected != actual) {
-      throw new AssertionError(message + ": expected " + expected + ", got " + actual);
-    }
-  }
-
-  private static void assertTrue(boolean condition, String message) {
-    if (!condition) {
-      throw new AssertionError(message);
-    }
-  }
-
-  private static void expectThrows(Class<? extends Throwable> expected,
-                                   Runnable action) {
-    try {
-      action.run();
-    } catch (Throwable actual) {
-      if (expected.isInstance(actual)) {
-        return;
-      }
-      throw new AssertionError("Expected " + expected.getSimpleName()
-          + ", got " + actual, actual);
-    }
-    throw new AssertionError("Expected " + expected.getSimpleName());
   }
 }
