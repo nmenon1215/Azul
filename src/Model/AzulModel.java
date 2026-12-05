@@ -160,6 +160,18 @@ public class AzulModel implements MutableAzulModel {
   }
 
   /**
+   * Creates an independent simulation copy with a new factory-draw sequence.
+   *
+   * @param seed the seed used for future factory draws
+   * @return a mutable copy with the same visible game state
+   */
+  public AzulModel copyWithRandomSeed(long seed) {
+    AzulModel copy = new AzulModel(this);
+    copy.randomState = (seed ^ RANDOM_MULTIPLIER) & RANDOM_MASK;
+    return copy;
+  }
+
+  /**
    * Returns detached snapshots of all configured factory slots.
    *
    * @return factory groups in stable index order, including empty groups
@@ -251,6 +263,15 @@ public class AzulModel implements MutableAzulModel {
   @Override
   public int getStartingPlayer() {
     return startingPlayer;
+  }
+
+  /**
+   * Returns the player currently set to start the next round.
+   *
+   * @return the player index, starting at zero
+   */
+  public int getNextStartingPlayer() {
+    return nextStartingPlayer;
   }
 
   /**
