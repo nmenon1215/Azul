@@ -70,7 +70,7 @@ public class Board {
   }
 
   /**
-   * Returns this player's current score, excluding unawarded end-game bonuses.
+   * Returns this player's current score, including bonuses already achieved.
    *
    * @return the current score
    */
@@ -105,6 +105,18 @@ public class Board {
       copy.add(source.getType(), source.getCount());
     }
     return copy;
+  }
+
+  /**
+   * Returns the selected wall cell for a pattern line, if one has been chosen.
+   *
+   * @param lineIndex the pattern line index, from 0 through 4
+   * @return a detached row/column pair, or {@code null} when no cell is planned
+   */
+  public int[] getPlannedWallPlacement(int lineIndex) {
+    checkLineIndex(lineIndex);
+    int[] position = plannedWallPositions.get(lineIndex);
+    return position == null ? null : position.clone();
   }
 
   /**
@@ -143,7 +155,7 @@ public class Board {
   }
 
   /**
-   * Calculates the end-game bonuses earned by the current wall.
+   * Calculates bonuses earned by completed rows, columns, and color sets.
    *
    * @return 2 points per completed row, 7 per completed column, and 10 per
    *         completed color set
@@ -183,36 +195,6 @@ public class Board {
       }
     }
     return bonusPoints;
-  }
-
-  /**
-   * Calculates an optimistic, wall-based bonus value for AI evaluation.
-   *
-   * <p>It includes completed bonuses and every incomplete row, column, or
-   * color set that the current wall geometry still permits. It does not
-   * account for whether enough tiles remain in the shared supply.</p>
-   *
-   * @return completed bonuses plus achievable future bonuses
-   */
-  public int calculatePotentialBonusPoints() {
-    int points = calculateBonusPoints();
-    for (int row = 0; row < WALL_SIZE; row++) {
-      if (!isRowComplete(row) && canCompleteRow(row)) {
-        points += 2;
-      }
-    }
-    for (int col = 0; col < WALL_SIZE; col++) {
-      if (!isColumnComplete(col) && canCompleteColumn(col)) {
-        points += 7;
-      }
-    }
-    for (Tile tile : Tile.values()) {
-      if (tile != Tile.MARKER && countColor(tile) < WALL_SIZE
-          && canCompleteColor(tile, WALL_SIZE - countColor(tile))) {
-        points += 10;
-      }
-    }
-    return points;
   }
 
   /**
@@ -299,7 +281,8 @@ public class Board {
    * Transfers full pattern lines to the wall and returns the points scored.
    *
    * <p>Tiles that do not enter the wall are retained for retrieval through
-   * {@link #drainDiscardedTiles()}.</p>
+   * {@link #drainDiscardedTiles()}. Newly completed wall bonuses are included
+   * as soon as the completing tile is placed.</p>
    *
    * @return points scored by the newly placed wall tiles
    */
@@ -375,10 +358,6 @@ public class Board {
     return drainDiscardedTiles();
   }
 
-  void addEndGameBonus() {
-    score += calculateBonusPoints();
-  }
-
   boolean hasCompletedRow() {
     for (int row = 0; row < WALL_SIZE; row++) {
       if (isRowComplete(row)) {
@@ -410,8 +389,10 @@ public class Board {
         int overflow = addToFloor(tile, line.getCount());
         addDiscard(discards, tile, overflow);
       } else {
+        int previousBonusPoints = calculateBonusPoints();
         wall[position[0]][position[1]] = tile;
         score += scorePlacement(position[0], position[1]);
+        score += calculateBonusPoints() - previousBonusPoints;
         addDiscard(discards, tile, line.getCount() - 1);
       }
       plannedWallPositions.remove(lineIndex);
@@ -482,162 +463,8 @@ public class Board {
     return (horizontal > 1 ? horizontal : 0) + (vertical > 1 ? vertical : 0);
   }
 
-  private boolean canCompleteRow(int row) {
-    if (simple) {
-      return true;
-    }
-    boolean[] usedColors = new boolean[WALL_SIZE];
-    return completeRowCells(row, 0, usedColors);
-  }
-
-  private boolean completeRowCells(int row, int col, boolean[] usedColors) {
-    if (col == WALL_SIZE) {
-      return true;
-    }
-    Tile current = wall[row][col];
-    if (current != null) {
-      int rank = current.getRank();
-      if (usedColors[rank]) {
-        return false;
-      }
-      usedColors[rank] = true;
-      boolean result = completeRowCells(row, col + 1, usedColors);
-      usedColors[rank] = false;
-      return result;
-    }
-    for (Tile tile : coloredTiles()) {
-      if (usedColors[tile.getRank()] || isColorInColumn(tile, col)) {
-        continue;
-      }
-      usedColors[tile.getRank()] = true;
-      if (completeRowCells(row, col + 1, usedColors)) {
-        usedColors[tile.getRank()] = false;
-        return true;
-      }
-      usedColors[tile.getRank()] = false;
-    }
-    return false;
-  }
-
-  private boolean canCompleteColumn(int col) {
-    if (simple) {
-      return true;
-    }
-    boolean[] usedColors = new boolean[WALL_SIZE];
-    return completeColumnCells(col, 0, usedColors);
-  }
-
-  private boolean completeColumnCells(int col, int row, boolean[] usedColors) {
-    if (row == WALL_SIZE) {
-      return true;
-    }
-    Tile current = wall[row][col];
-    if (current != null) {
-      int rank = current.getRank();
-      if (usedColors[rank]) {
-        return false;
-      }
-      usedColors[rank] = true;
-      boolean result = completeColumnCells(col, row + 1, usedColors);
-      usedColors[rank] = false;
-      return result;
-    }
-    for (Tile tile : coloredTiles()) {
-      if (usedColors[tile.getRank()] || isColorInRow(tile, row)) {
-        continue;
-      }
-      usedColors[tile.getRank()] = true;
-      if (completeColumnCells(col, row + 1, usedColors)) {
-        usedColors[tile.getRank()] = false;
-        return true;
-      }
-      usedColors[tile.getRank()] = false;
-    }
-    return false;
-  }
-
-  private boolean canCompleteColor(Tile tile, int needed) {
-    if (simple) {
-      for (int row = 0; row < WALL_SIZE; row++) {
-        int col = simpleWallColumn(row, tile);
-        if (wall[row][col] != null && wall[row][col] != tile) {
-          return false;
-        }
-      }
-      return true;
-    }
-    return matchColorCells(tile, 0, needed, new boolean[WALL_SIZE], new boolean[WALL_SIZE]);
-  }
-
-  private boolean matchColorCells(Tile tile, int row, int needed,
-                                  boolean[] usedRows, boolean[] usedCols) {
-    if (needed == 0) {
-      return true;
-    }
-    if (row == WALL_SIZE) {
-      return false;
-    }
-    if (isColorInRow(tile, row)) {
-      return matchColorCells(tile, row + 1, needed, usedRows, usedCols);
-    }
-    for (int col = 0; col < WALL_SIZE; col++) {
-      if (usedCols[col] || wall[row][col] != null || isColorInColumn(tile, col)) {
-        continue;
-      }
-      usedRows[row] = true;
-      usedCols[col] = true;
-      if (matchColorCells(tile, row + 1, needed - 1, usedRows, usedCols)) {
-        usedRows[row] = false;
-        usedCols[col] = false;
-        return true;
-      }
-      usedRows[row] = false;
-      usedCols[col] = false;
-    }
-    return matchColorCells(tile, row + 1, needed, usedRows, usedCols);
-  }
-
-  private boolean isColorInRow(Tile tile, int row) {
-    for (int col = 0; col < WALL_SIZE; col++) {
-      if (wall[row][col] == tile) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private boolean isColorInColumn(Tile tile, int col) {
-    for (int row = 0; row < WALL_SIZE; row++) {
-      if (wall[row][col] == tile) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private int countColor(Tile tile) {
-    int count = 0;
-    for (int row = 0; row < WALL_SIZE; row++) {
-      for (int col = 0; col < WALL_SIZE; col++) {
-        if (wall[row][col] == tile) {
-          count++;
-        }
-      }
-    }
-    return count;
-  }
-
   private boolean isRowComplete(int row) {
     for (int col = 0; col < WALL_SIZE; col++) {
-      if (wall[row][col] == null) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private boolean isColumnComplete(int col) {
-    for (int row = 0; row < WALL_SIZE; row++) {
       if (wall[row][col] == null) {
         return false;
       }

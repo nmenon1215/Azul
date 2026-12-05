@@ -43,12 +43,21 @@ public class AzulModelTest {
     Assert.assertEquals("adjacent tile score", 2, board.resolveScore());
     Assert.assertEquals("cumulative score", 3, board.getScore());
     Assert.assertEquals("incomplete wall has no bonus", 0, board.calculateBonusPoints());
-    Assert.assertEquals("empty objectives remain available as AI potential",
-        95, board.calculatePotentialBonusPoints());
   }
 
   @Test
-  public void awardsEndGameBonusesOnceTheWallCompletesSets() {
+  public void scoresCompletedPatternLinesInWallPlacementOrder() {
+    Board board = new Board(true);
+    board.fillPatternLine(0, Tile.BLUE, 1);
+    board.fillPatternLine(1, Tile.ICE, 2);
+
+    Assert.assertEquals("first tile scores one, then the vertical tile scores two",
+        3, board.resolveScore());
+    Assert.assertEquals("running score includes both sequential placements", 3, board.getScore());
+  }
+
+  @Test
+  public void awardsBonusesAsSoonAsWallSetsComplete() {
     Board rowBoard = new Board(true);
     for (Tile tile : new Tile[] {
         Tile.BLUE, Tile.YELLOW, Tile.RED, Tile.BLACK, Tile.ICE}) {
@@ -56,6 +65,7 @@ public class AzulModelTest {
       rowBoard.resolveScore();
     }
     Assert.assertEquals("completed row bonus", 2, rowBoard.calculateBonusPoints());
+    Assert.assertEquals("row bonus is included in the running score", 17, rowBoard.getScore());
 
     Board colorBoard = new Board(true);
     for (int line = 0; line < 5; line++) {
@@ -63,6 +73,7 @@ public class AzulModelTest {
     }
     colorBoard.resolveScore();
     Assert.assertEquals("completed color bonus", 10, colorBoard.calculateBonusPoints());
+    Assert.assertEquals("color bonus is included in the running score", 15, colorBoard.getScore());
   }
 
   @Test
@@ -95,6 +106,19 @@ public class AzulModelTest {
     Assert.assertEquals("floor and overflow discards", 10, discarded.get(Tile.RED).intValue());
     Assert.assertEquals("score cannot fall below zero", 0, board.getScore());
     Assert.assertEquals("floor clears after round", 0, board.getFloorLineCount());
+  }
+
+  @Test
+  public void subtractsFloorPenaltyFromTheExistingScore() {
+    Board board = new Board(true);
+    board.fillPatternLine(0, Tile.BLUE, 1);
+    board.fillPatternLine(1, Tile.ICE, 2);
+    board.resolveScore();
+    board.fillPatternLine(Board.FLOOR_LINE, Tile.RED, 1);
+
+    board.resolveRound();
+
+    Assert.assertEquals("one floor tile subtracts one point", 2, board.getScore());
   }
 
   @Test
@@ -177,8 +201,6 @@ public class AzulModelTest {
           assertUniqueRowsAndColumns(model.getPlayerBoard(player).getWall());
           int score = model.getPlayerBoard(player).getScore();
           Assert.assertTrue("final score is nonnegative", score >= 0);
-          Assert.assertEquals("final potential score does not duplicate bonuses",
-              score, model.getPotentialScore(player));
         }
       }
     }

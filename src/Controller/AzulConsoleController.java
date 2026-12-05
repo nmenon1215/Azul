@@ -246,7 +246,6 @@ public final class AzulConsoleController {
     }
     writeLine("Floor (" + board.getFloorLineCount() + "/7, penalty "
         + board.getFloorPenalty() + "): " + floor);
-    writeLine("Bonus-aware potential score: " + model.getPotentialScore(player));
   }
 
   private void printFinalScores(ROAzulModel model) throws IOException {

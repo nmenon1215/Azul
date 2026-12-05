@@ -4,6 +4,8 @@ import Model.MutableAzulModel;
 import Model.ROAzulModel;
 import Model.Tile;
 
+import java.util.List;
+
 /**
  * Coordinates player actions against the Azul model.
  *
@@ -101,13 +103,34 @@ public class AzulController {
    *                                the game is already over
    */
   public void finishRound() {
+    finishRound(false);
+  }
+
+  /**
+   * Resolves the round, optionally waiting before factory setup for the next
+   * round.
+   *
+   * @param deferFactoryRefill whether to wait for manually entered factories
+   * @throws IllegalStateException if the round is not ready to resolve or the
+   *                                game is already over
+   */
+  public void finishRound(boolean deferFactoryRefill) {
     if (model.isGameOver()) {
       throw new IllegalStateException("The game is over");
     }
     if (!model.isRoundOver()) {
       throw new IllegalStateException("The round still has draftable tiles");
     }
-    model.finishRound();
+    model.finishRound(deferFactoryRefill);
+  }
+
+  /**
+   * Sets factory contents after a round has been resolved in manual setup mode.
+   *
+   * @param factories one list of tiles for each configured factory
+   */
+  public void setManualFactoryContents(List<List<Tile>> factories) {
+    model.setManualFactoryContents(factories);
   }
 
   private void requireCurrentPlayer(int player) {

@@ -1,5 +1,7 @@
 package Model;
 
+import java.util.List;
+
 /**
  * Represents the writable Azul model API.
  *
@@ -59,4 +61,19 @@ public interface MutableAzulModel  extends ROAzulModel{
    *                               tiles
    */
   void finishRound();
+
+  /**
+   * Applies floor penalties and pattern-line scoring, optionally pausing
+   * before the next round's factory refill.
+   *
+   * @param deferFactoryRefill whether to wait for manually entered factories
+   */
+  void finishRound(boolean deferFactoryRefill);
+
+  /**
+   * Sets factory contents after a round has been resolved in manual setup mode.
+   *
+   * @param factories one list of tiles for each configured factory
+   */
+  void setManualFactoryContents(List<List<Tile>> factories);
 }

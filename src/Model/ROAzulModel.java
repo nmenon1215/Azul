@@ -97,15 +97,6 @@ public interface ROAzulModel {
   boolean isGameOver();
 
   /**
-   * Returns the player's score plus a wall-based estimate of end-game bonuses.
-   *
-   * @param player the player index
-   * @return an AI-oriented estimate, not the official score or a supply-aware
-   *         guarantee
-   */
-  int getPotentialScore(int player);
-
-  /**
    * Returns the board belonging to the requested player.
    *
    * @param player the player index

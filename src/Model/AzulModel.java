@@ -19,11 +19,14 @@ import java.util.Set;
 public class AzulModel implements MutableAzulModel {
   private static final int TILES_PER_COLOR = 20;
   private static final int TILES_PER_FACTORY = 4;
+  private static final long RANDOM_MULTIPLIER = 0x5DEECE66DL;
+  private static final long RANDOM_ADDEND = 0xBL;
+  private static final long RANDOM_MASK = (1L << 48) - 1;
 
   private final int numPlayers;
   private final int numFactories;
   private final boolean simpleBoard;
-  private final Random random;
+  private long randomState;
   private final List<Board> playerBoards;
   private final List<Group> factories;
   private final Map<Tile, Integer> center;
@@ -35,6 +38,7 @@ public class AzulModel implements MutableAzulModel {
   private int nextStartingPlayer;
   private int roundNumber;
   private boolean gameOver;
+  private boolean awaitingFactorySetup;
 
   /**
    * Starts a game with simple boards and a randomly shuffled tile supply.
@@ -53,7 +57,7 @@ public class AzulModel implements MutableAzulModel {
    * @param simpleBoard whether to use the standard fixed wall pattern
    */
   public AzulModel(int numPlayers, boolean simpleBoard) {
-    this(numPlayers, simpleBoard, new Random());
+    this(numPlayers, simpleBoard, new Random().nextLong());
   }
 
   /**
@@ -65,17 +69,38 @@ public class AzulModel implements MutableAzulModel {
    * @param seed the random seed used to shuffle tile draws
    */
   public AzulModel(int numPlayers, boolean simpleBoard, long seed) {
-    this(numPlayers, simpleBoard, new Random(seed));
+    this(numPlayers, simpleBoard, seed, false);
   }
 
-  private AzulModel(int numPlayers, boolean simpleBoard, Random random) {
+  /**
+   * Starts a game with optional manual setup before the first factory draw.
+   *
+   * @param numPlayers the number of players, from two through four
+   * @param simpleBoard whether to use the standard fixed wall pattern
+   * @param manualFactorySetup whether to wait for manually selected factory tiles
+   */
+  public AzulModel(int numPlayers, boolean simpleBoard, boolean manualFactorySetup) {
+    this(numPlayers, simpleBoard, new Random().nextLong(), manualFactorySetup);
+  }
+
+  /**
+   * Starts a game with a deterministic random seed and optional manual factory
+   * setup before the first round.
+   *
+   * @param numPlayers the number of players, from two through four
+   * @param simpleBoard whether to use the standard fixed wall pattern
+   * @param seed the random seed used to shuffle tile draws
+   * @param manualFactorySetup whether to wait for manually selected factory tiles
+   */
+  public AzulModel(
+      int numPlayers, boolean simpleBoard, long seed, boolean manualFactorySetup) {
     if (numPlayers < 2 || numPlayers > 4) {
       throw new IllegalArgumentException("Azul requires between 2 and 4 players");
     }
     this.numPlayers = numPlayers;
     this.numFactories = numPlayers * 2 + 1;
     this.simpleBoard = simpleBoard;
-    this.random = random;
+    this.randomState = (seed ^ RANDOM_MULTIPLIER) & RANDOM_MASK;
     this.playerBoards = new ArrayList<>();
     this.factories = new ArrayList<>();
     this.center = emptyTileCounts(true);
@@ -94,7 +119,44 @@ public class AzulModel implements MutableAzulModel {
     this.startingPlayer = 0;
     this.nextStartingPlayer = 0;
     this.roundNumber = 1;
-    startRound();
+    startRound(!manualFactorySetup);
+    this.awaitingFactorySetup = manualFactorySetup;
+  }
+
+  private AzulModel(AzulModel source) {
+    this.numPlayers = source.numPlayers;
+    this.numFactories = source.numFactories;
+    this.simpleBoard = source.simpleBoard;
+    this.randomState = source.randomState;
+    this.playerBoards = new ArrayList<>();
+    for (Board board : source.playerBoards) {
+      playerBoards.add(board.copy());
+    }
+    this.factories = new ArrayList<>();
+    for (Group factory : source.factories) {
+      factories.add(copyGroup(factory));
+    }
+    this.center = new EnumMap<>(source.center);
+    this.bag = new EnumMap<>(source.bag);
+    this.bowl = new EnumMap<>(source.bowl);
+    this.currentPlayer = source.currentPlayer;
+    this.startingPlayer = source.startingPlayer;
+    this.nextStartingPlayer = source.nextStartingPlayer;
+    this.roundNumber = source.roundNumber;
+    this.gameOver = source.gameOver;
+    this.awaitingFactorySetup = source.awaitingFactorySetup;
+  }
+
+  /**
+   * Creates a detached copy of this complete game state.
+   *
+   * <p>The copy preserves the random draw state as well as visible game state,
+   * so continuing either game produces independent but equivalent outcomes.</p>
+   *
+   * @return a complete, independently mutable game copy
+   */
+  public AzulModel copy() {
+    return new AzulModel(this);
   }
 
   /**
@@ -228,23 +290,12 @@ public class AzulModel implements MutableAzulModel {
   }
 
   /**
-   * Returns the player's current score plus a wall-based estimate of bonus
-   * opportunities during play.
+   * Indicates whether a round is waiting for manual factory contents.
    *
-   * <p>After game end, the returned value is the finalized official score and
-   * does not add the bonuses a second time. Before game end, the estimate
-   * reflects wall geometry but does not account for tiles remaining in the
-   * shared supply.</p>
-   *
-   * @param player the player index
-   * @return the official score or, during play, its bonus-aware potential
+   * @return {@code true} while the round's factories have not been set
    */
-  @Override
-  public int getPotentialScore(int player) {
-    checkPlayer(player);
-    Board board = playerBoards.get(player);
-    return gameOver ? board.getScore()
-        : board.getScore() + board.calculatePotentialBonusPoints();
+  public boolean isAwaitingFactorySetup() {
+    return awaitingFactorySetup;
   }
 
   /**
@@ -370,8 +421,24 @@ public class AzulModel implements MutableAzulModel {
    */
   @Override
   public void finishRound() {
+    finishRound(false);
+  }
+
+  /**
+   * Resolves the current round and optionally waits for manually entered
+   * factory contents before play resumes.
+   *
+   * @param deferFactoryRefill whether to pause before filling the next round
+   * @throws IllegalStateException if the game is over, the round still has
+   *                               draftable tiles, or factory setup is pending
+   */
+  @Override
+  public void finishRound(boolean deferFactoryRefill) {
     if (gameOver) {
       throw new IllegalStateException("The game is over");
+    }
+    if (awaitingFactorySetup) {
+      throw new IllegalStateException("The next round's factories need to be set up");
     }
     if (!isRoundOver()) {
       throw new IllegalStateException("The round still has draftable tiles");
@@ -385,9 +452,6 @@ public class AzulModel implements MutableAzulModel {
       completedRow |= board.hasCompletedRow();
     }
     if (completedRow) {
-      for (Board board : playerBoards) {
-        board.addEndGameBonus();
-      }
       gameOver = true;
       return;
     }
@@ -395,13 +459,76 @@ public class AzulModel implements MutableAzulModel {
     roundNumber++;
     startingPlayer = nextStartingPlayer;
     currentPlayer = startingPlayer;
-    startRound();
-    if (totalFactoryTiles() == 0 && totalColoredTiles(center) == 0) {
-      for (Board board : playerBoards) {
-        board.addEndGameBonus();
+    startRound(!deferFactoryRefill);
+    if (deferFactoryRefill) {
+      if (availableTilesForRound() == 0) {
+        gameOver = true;
+      } else {
+        awaitingFactorySetup = true;
       }
+      return;
+    }
+    if (totalFactoryTiles() == 0 && totalColoredTiles(center) == 0) {
       gameOver = true;
     }
+  }
+
+  /**
+   * Sets all factory contents for a round paused for manual setup.
+   *
+   * <p>Each factory may contain up to four tiles. The total must fill as many
+   * factory spaces as the remaining supply allows. Manually entered colors
+   * replace the randomized draw while preserving the total bag count.</p>
+   *
+   * @param manualFactories one list of tiles for each configured factory
+   * @throws IllegalArgumentException if the factory count, capacity, tile
+   *                                  colors, or total supply is invalid
+   * @throws IllegalStateException if no manual factory setup is pending
+   */
+  @Override
+  public void setManualFactoryContents(List<List<Tile>> manualFactories) {
+    if (gameOver) {
+      throw new IllegalStateException("The game is over");
+    }
+    if (!awaitingFactorySetup) {
+      throw new IllegalStateException("Manual factory setup is not pending");
+    }
+    if (manualFactories == null || manualFactories.size() != numFactories) {
+      throw new IllegalArgumentException("Factory setup must include every factory");
+    }
+
+    Map<Tile, Integer> requestedTiles = emptyTileCounts(false);
+    int totalRequested = 0;
+    List<Group> preparedFactories = new ArrayList<>();
+    for (List<Tile> factoryTiles : manualFactories) {
+      if (factoryTiles == null || factoryTiles.size() > TILES_PER_FACTORY) {
+        throw new IllegalArgumentException("Each factory can contain at most four tiles");
+      }
+      for (Tile tile : factoryTiles) {
+        validateColoredTile(tile);
+        requestedTiles.put(tile, requestedTiles.get(tile) + 1);
+        totalRequested++;
+      }
+      preparedFactories.add(new Group(factoryTiles));
+    }
+
+    int expectedTiles = Math.min(numFactories * TILES_PER_FACTORY, availableTilesForRound());
+    if (totalRequested != expectedTiles) {
+      throw new IllegalArgumentException(
+          "Factory setup must contain exactly " + expectedTiles + " tiles");
+    }
+
+    int fromBag = Math.min(totalRequested, totalTiles(bag));
+    reconcileManualTileDraw(bag, requestedTiles, fromBag);
+    int fromBowl = totalRequested - fromBag;
+    if (fromBowl > 0) {
+      refillBagFromBowlIfEmpty();
+      reconcileManualTileDraw(bag, requestedTiles, fromBowl);
+    }
+    for (int i = 0; i < numFactories; i++) {
+      factories.set(i, preparedFactories.get(i));
+    }
+    awaitingFactorySetup = false;
   }
 
   private void requireDraftingAllowed() {
@@ -444,11 +571,21 @@ public class AzulModel implements MutableAzulModel {
   }
 
   private void startRound() {
+    startRound(true);
+  }
+
+  private void startRound(boolean refill) {
     for (Tile tile : coloredTiles()) {
       center.put(tile, 0);
     }
     center.put(Tile.MARKER, 1);
-    refillFactories();
+    if (refill) {
+      refillFactories();
+    } else {
+      for (int i = 0; i < numFactories; i++) {
+        factories.set(i, new Group(Collections.<Tile>emptyList()));
+      }
+    }
   }
 
   private void refillFactories() {
@@ -466,17 +603,12 @@ public class AzulModel implements MutableAzulModel {
   }
 
   private Tile drawTile() {
-    if (totalTiles(bag) == 0 && totalTiles(bowl) > 0) {
-      for (Tile tile : coloredTiles()) {
-        bag.put(tile, bowl.getOrDefault(tile, 0));
-        bowl.put(tile, 0);
-      }
-    }
+    refillBagFromBowlIfEmpty();
     int total = totalTiles(bag);
     if (total == 0) {
       return null;
     }
-    int selected = random.nextInt(total);
+    int selected = nextRandomInt(total);
     for (Tile tile : coloredTiles()) {
       int count = bag.getOrDefault(tile, 0);
       if (selected < count) {
@@ -488,6 +620,55 @@ public class AzulModel implements MutableAzulModel {
     throw new IllegalStateException("Bag counts are inconsistent");
   }
 
+  private void refillBagFromBowlIfEmpty() {
+    if (totalTiles(bag) == 0 && totalTiles(bowl) > 0) {
+      for (Tile tile : coloredTiles()) {
+        bag.put(tile, bowl.getOrDefault(tile, 0));
+        bowl.put(tile, 0);
+      }
+    }
+  }
+
+  private int availableTilesForRound() {
+    return totalTiles(bag) + totalTiles(bowl);
+  }
+
+  private void reconcileManualTileDraw(
+      Map<Tile, Integer> supply, Map<Tile, Integer> requestedTiles, int totalRequested) {
+    int matchedTotal = 0;
+    for (Tile tile : coloredTiles()) {
+      int available = supply.getOrDefault(tile, 0);
+      int requested = requestedTiles.getOrDefault(tile, 0);
+      int consumed = Math.min(available, requested);
+      supply.put(tile, available - consumed);
+      requestedTiles.put(tile, requested - consumed);
+      matchedTotal += consumed;
+    }
+    int tilesToReassign = totalRequested - matchedTotal;
+    for (Tile tile : coloredTiles()) {
+      if (tilesToReassign == 0) {
+        break;
+      }
+      int available = supply.getOrDefault(tile, 0);
+      int consumed = Math.min(available, tilesToReassign);
+      supply.put(tile, available - consumed);
+      tilesToReassign -= consumed;
+    }
+    int demandToReassign = totalRequested - matchedTotal;
+    for (Tile tile : coloredTiles()) {
+      if (demandToReassign == 0) {
+        break;
+      }
+      int requested = requestedTiles.getOrDefault(tile, 0);
+      int reassigned = Math.min(requested, demandToReassign);
+      requestedTiles.put(tile, requested - reassigned);
+      demandToReassign -= reassigned;
+    }
+    if (tilesToReassign != 0 || demandToReassign != 0) {
+      throw new IllegalStateException("The remaining tile supply is inconsistent");
+    }
+  }
+
   private void addToBowl(Tile tile, int count) {
     if (tile == Tile.MARKER) {
       return;
@@ -495,6 +676,28 @@ public class AzulModel implements MutableAzulModel {
     if (count > 0) {
       bowl.put(tile, bowl.getOrDefault(tile, 0) + count);
     }
+  }
+
+  private int nextRandomInt(int bound) {
+    if (bound <= 0) {
+      throw new IllegalArgumentException("Random bound must be positive");
+    }
+    // Keep java.util.Random's sequence in an explicit field so copies can restore future draws.
+    if ((bound & -bound) == bound) {
+      return (int) ((bound * (long) nextRandomBits(31)) >> 31);
+    }
+    int bits;
+    int value;
+    do {
+      bits = nextRandomBits(31);
+      value = bits % bound;
+    } while (bits - value + (bound - 1) < 0);
+    return value;
+  }
+
+  private int nextRandomBits(int bits) {
+    randomState = (randomState * RANDOM_MULTIPLIER + RANDOM_ADDEND) & RANDOM_MASK;
+    return (int) (randomState >>> (48 - bits));
   }
 
   private int totalFactoryTiles() {
