@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import {
   ApiResponseError,
   createGame,
+  getAiModels,
   getGame,
 } from "./api";
 import AzulTable from "./AzulTable";
-import type { GameState } from "./types";
+import type { AiModelOption, GameState } from "./types";
 
 type Screen = "home" | "setup" | "table";
 
@@ -18,10 +19,15 @@ function App() {
   const [game, setGame] = useState<GameState | null>(null);
   const [playerCount, setPlayerCount] = useState(2);
   const [playerNames, setPlayerNames] = useState(["", "", "", ""]);
+  const [playAi, setPlayAi] = useState(false);
+  const [aiModels, setAiModels] = useState<AiModelOption[]>([]);
+  const [opponentModel, setOpponentModel] = useState("");
+  const [loadingModels, setLoadingModels] = useState(false);
   const [simpleBoard, setSimpleBoard] = useState(true);
   const [manualFactorySetup, setManualFactorySetup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const needsOpponent = playAi && !aiModels.some(({ id }) => id === opponentModel);
 
   useEffect(() => {
     getGame()
@@ -36,6 +42,37 @@ function App() {
         setError(messageOf(loadError));
       });
   }, []);
+
+  useEffect(() => {
+    if (screen !== "setup" || !playAi) {
+      return;
+    }
+    let active = true;
+    setLoadingModels(true);
+    setAiModels([]);
+    getAiModels()
+      .then((models) => {
+        if (active) {
+          setAiModels(models);
+          setOpponentModel((current) =>
+            models.some(({ id }) => id === current) ? current : "",
+          );
+        }
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setError(messageOf(loadError));
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoadingModels(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [screen, playAi]);
 
   async function perform(action: () => Promise<GameState>): Promise<boolean> {
     setBusy(true);
@@ -52,15 +89,20 @@ function App() {
   }
 
   async function startGame() {
-    const names = playerNames.slice(0, playerCount).map((name) => name.trim());
+    const names = playerNames.slice(0, playAi ? 1 : playerCount).map((name) => name.trim());
     if (names.some((name) => name.length === 0)) {
-      setError("Enter a name for every player.");
+      setError(playAi ? "Enter your name." : "Enter a name for every player.");
       return;
     }
     setBusy(true);
     setError("");
     try {
-      setGame(await createGame(names, simpleBoard, manualFactorySetup));
+      setGame(await createGame(
+        names,
+        playAi || simpleBoard,
+        manualFactorySetup,
+        playAi ? opponentModel : undefined,
+      ));
       setScreen("table");
     } catch (startError: unknown) {
       setError(messageOf(startError));
@@ -112,32 +154,49 @@ function App() {
   if (screen === "setup") {
     return (
       <main className="setup-screen">
-        <button className="back-link" onClick={() => setScreen("home")}>
+        <button className="back-link" disabled={busy} onClick={() => setScreen("home")}>
           <span aria-hidden="true">←</span> Back
         </button>
         <section className="setup-card">
           <p className="eyebrow">Before the first round</p>
-          <h1>Gather your players</h1>
+          <h1>Set up your game</h1>
           {error && <ErrorBanner message={error} />}
-          <label className="setup-field" htmlFor="player-count">
-            Players
+          <label className="setup-field" htmlFor="game-mode">
+            Game mode
             <select
-              id="player-count"
-              value={playerCount}
-              onChange={(event) => setPlayerCount(Number(event.target.value))}
+              disabled={busy}
+              id="game-mode"
+              value={playAi ? "ai" : "local"}
+              onChange={(event) => {
+                setError("");
+                setPlayAi(event.target.value === "ai");
+              }}
             >
-              {[2, 3, 4].map((count) => (
-                <option key={count} value={count}>
-                  {count} players
-                </option>
-              ))}
+              <option value="local">Local pass-and-play</option>
+              <option value="ai">Play against AI</option>
             </select>
           </label>
+          {!playAi && (
+            <label className="setup-field" htmlFor="player-count">
+              Players
+              <select
+                id="player-count"
+                value={playerCount}
+                onChange={(event) => setPlayerCount(Number(event.target.value))}
+              >
+                {[2, 3, 4].map((count) => (
+                  <option key={count} value={count}>
+                    {count} players
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
           <div className="name-fields">
-            {playerNames.slice(0, playerCount).map((name, index) => (
+            {playerNames.slice(0, playAi ? 1 : playerCount).map((name, index) => (
               <label className="setup-field" key={index}>
-                Player {index + 1}
+                {playAi ? "Your name" : `Player ${index + 1}`}
                 <input
                   autoComplete="off"
                   maxLength={40}
@@ -151,29 +210,51 @@ function App() {
                 />
               </label>
             ))}
+            {playAi && (
+              <label className="setup-field" htmlFor="opponent-model">
+                Opponent model
+                <select
+                  aria-describedby="ai-wall-style"
+                  disabled={busy || loadingModels || aiModels.length === 0}
+                  id="opponent-model"
+                  onChange={(event) => setOpponentModel(event.target.value)}
+                  value={opponentModel}
+                >
+                  <option value="">
+                    {loadingModels ? "Loading models…" : "Choose a model"}
+                  </option>
+                  {aiModels.map(({ id, label }) => (
+                    <option key={id} value={id}>{label}</option>
+                  ))}
+                </select>
+                <small id="ai-wall-style">AI games use the classic Azul wall.</small>
+              </label>
+            )}
           </div>
 
-          <fieldset className="board-options">
-            <legend>Wall style</legend>
-            <label>
-              <input
-                checked={simpleBoard}
-                name="board-style"
-                onChange={() => setSimpleBoard(true)}
-                type="radio"
-              />
-              Classic Azul wall
-            </label>
-            <label>
-              <input
-                checked={!simpleBoard}
-                name="board-style"
-                onChange={() => setSimpleBoard(false)}
-                type="radio"
-              />
-              Open placement
-            </label>
-          </fieldset>
+          {!playAi && (
+            <fieldset className="board-options">
+              <legend>Wall style</legend>
+              <label>
+                <input
+                  checked={simpleBoard}
+                  name="board-style"
+                  onChange={() => setSimpleBoard(true)}
+                  type="radio"
+                />
+                Classic Azul wall
+              </label>
+              <label>
+                <input
+                  checked={!simpleBoard}
+                  name="board-style"
+                  onChange={() => setSimpleBoard(false)}
+                  type="radio"
+                />
+                Open placement
+              </label>
+            </fieldset>
+          )}
           <fieldset className="board-options factory-setup-option">
             <legend>Factory setup</legend>
             <label>
@@ -193,7 +274,7 @@ function App() {
           </fieldset>
           <button
             className="button button-primary"
-            disabled={busy}
+            disabled={busy || needsOpponent}
             onClick={() => void startGame()}
           >
             {busy ? "Setting the table…" : "Take your seats"}

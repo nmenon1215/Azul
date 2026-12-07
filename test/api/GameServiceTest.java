@@ -9,10 +9,50 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
 public class GameServiceTest {
+  @Test
+  public void aiRepliesAndUndoRestoresThePositionBeforeBothDrafts() {
+    GameService service = new GameService();
+    GameStateResponse initial = service.startGame(List.of("Alice"), true, false, "uniform");
+    Assert.assertEquals("uniform", initial.players().get(1).aiModel());
+    Assert.assertNull(initial.lastAiMove());
+
+    draftFromFirstAvailableFactory(service, initial);
+    GameStateResponse afterReply = service.getState();
+    Assert.assertEquals(0, afterReply.currentPlayerIndex());
+    Assert.assertNotNull(afterReply.lastAiMove());
+    Assert.assertEquals(initial, service.undo());
+
+    draftFromFirstAvailableFactory(service, initial);
+    Assert.assertEquals(afterReply, service.getState());
+  }
+
+  @Test
+  public void aiOpensTheNextRoundAfterItsFactoriesAreSetUp() {
+    GameService service = new GameService();
+    GameStateResponse initial = service.startGame(List.of("Alice"), true, true, "uniform");
+    List<Tile> mixedFactory = List.of(Tile.BLUE, Tile.BLUE, Tile.RED, Tile.RED);
+    service.setManualFactoryContents(Collections.nCopies(initial.numFactories(), mixedFactory));
+
+    // With five mixed factories, the AI takes the marker if Alice drafts from factories first.
+    drainRound(service);
+    GameStateResponse awaitingSetup = service.finishRound();
+    Assert.assertTrue(awaitingSetup.awaitingFactorySetup());
+    Assert.assertEquals(1, awaitingSetup.startingPlayerIndex());
+    Assert.assertNull(awaitingSetup.lastAiMove());
+
+    GameStateResponse afterOpening =
+        service.setManualFactoryContents(fullFactories(awaitingSetup, Tile.YELLOW));
+    Assert.assertEquals(0, afterOpening.currentPlayerIndex());
+    Assert.assertNotNull(afterOpening.lastAiMove());
+    Assert.assertEquals(16, totalFactoryTiles(afterOpening));
+    Assert.assertEquals(awaitingSetup, service.undo());
+  }
+
   @Test
   public void undoCanBeRepeatedAcrossSuccessfulDrafts() {
     GameService service = new GameService();

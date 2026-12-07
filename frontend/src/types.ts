@@ -1,6 +1,17 @@
 export type Tile = "BLUE" | "YELLOW" | "RED" | "BLACK" | "ICE" | "MARKER";
 export type Color = Exclude<Tile, "MARKER">;
 
+export interface AiModelOption {
+  id: string;
+  label: string;
+}
+
+export interface AiMove {
+  factoryIndex: number | null;
+  tile: Color;
+  patternLineIndex: number;
+}
+
 export interface FactoryState {
   index: number;
   tiles: Partial<Record<Tile, number>>;
@@ -19,6 +30,7 @@ export interface PatternLineState {
 export interface PlayerState {
   index: number;
   name: string;
+  aiModel: string | null;
   score: number;
   wall: Tile[][];
   patternLines: PatternLineState[];
@@ -45,4 +57,5 @@ export interface GameState {
   bag: Partial<Record<Tile, number>>;
   bowl: Partial<Record<Tile, number>>;
   players: PlayerState[];
+  lastAiMove: AiMove | null;
 }

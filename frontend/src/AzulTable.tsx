@@ -114,12 +114,20 @@ function AzulTable({
   const [pendingDraft, setPendingDraft] = useState<DraftSelection | null>(null);
   const [expandedPlayer, setExpandedPlayer] = useState<number | null>(null);
 
-  const activePlayer = game.players[game.currentPlayerIndex];
+  const aiOpponent = game.players.find((player) => player.aiModel);
+  const bottomPlayerIndex = aiOpponent ? 0 : game.currentPlayerIndex;
+  const activePlayer = game.players[bottomPlayerIndex];
+  const canDraft = !busy && !game.roundOver && !game.gameOver
+    && !game.awaitingFactorySetup && game.currentPlayerIndex === bottomPlayerIndex;
+  const lastAiMove = game.lastAiMove;
+  const aiMoveSource = lastAiMove?.factoryIndex == null
+    ? "the center"
+    : `factory ${lastAiMove.factoryIndex + 1}`;
   const pendingSource = pendingDraft?.source;
   const opponentSeats = seatPositions(game.numPlayers).map((position, offset) => ({
     position,
     player:
-      game.players[(game.currentPlayerIndex + offset + 1) % game.numPlayers],
+      game.players[(bottomPlayerIndex + offset + 1) % game.numPlayers],
   }));
   const pendingCount = pendingDraft && pendingSource
     ? pendingSource.type === "center"
@@ -130,6 +138,9 @@ function AzulTable({
     : 0;
 
   async function draftInto(selection: DraftSelection, patternLineIndex: number) {
+    if (!canDraft) {
+      return;
+    }
     const succeeded = await perform(() =>
       selection.source.type === "center"
         ? draftFromCenter(selection.tile, patternLineIndex)
@@ -154,7 +165,7 @@ function AzulTable({
     patternLineIndex: number,
   ) {
     event.preventDefault();
-    if (busy || game.roundOver || game.gameOver) {
+    if (!canDraft) {
       return;
     }
     const selection = readDragPayload(event);
@@ -205,23 +216,35 @@ function AzulTable({
                 ? "The final wall is complete"
                 : game.roundOver
                   ? "The factories are empty"
-                  : `${game.currentPlayerName} is choosing tiles`}
+                  : aiOpponent ? "Your turn" : `${game.currentPlayerName} is choosing tiles`}
             </strong>
-            <span>
-              {game.gameOver
-                ? "Final scores are shown around the table."
-                : game.roundOver
-                  ? "Set any open-wall placements, then score the round."
-                  : "Their board is at the bottom of the table."}
-            </span>
+            {game.gameOver && <span>Final scores are shown around the table.</span>}
+            {game.roundOver && !game.gameOver && (
+              <span>
+                {game.simpleBoard ? "Score the round to continue."
+                  : "Set any open-wall placements, then score the round."}
+              </span>
+            )}
+            {!aiOpponent && !game.roundOver && !game.gameOver && (
+              <span>Their board is at the bottom of the table.</span>
+            )}
+            {aiOpponent && lastAiMove && (
+              <span>
+                {aiOpponent.name} drafted {tileName(lastAiMove.tile).toLowerCase()} from {aiMoveSource}{" "}
+                {lastAiMove.patternLineIndex === -1
+                  ? "onto the floor."
+                  : `into pattern line ${lastAiMove.patternLineIndex + 1}.`}
+              </span>
+            )}
           </div>
-          {!game.gameOver && <b className="your-turn-chip">AT THE BOTTOM</b>}
+          {!game.gameOver && !aiOpponent && <b className="your-turn-chip">AT THE BOTTOM</b>}
         </section>
       )}
 
       {error && <ErrorBanner message={error} />}
 
       <section
+        aria-busy={busy}
         className={`azul-table players-${game.numPlayers} ${
           game.awaitingFactorySetup ? "factory-setup-table" : ""
         }`}
@@ -278,7 +301,7 @@ function AzulTable({
                   <div className="factory-grid">
                     {game.factories.map((factory) => (
                       <Factory
-                        busy={busy || game.roundOver || game.gameOver}
+                        busy={!canDraft}
                         factory={factory}
                         key={factory.index}
                         onChoose={(tile) =>
@@ -295,7 +318,7 @@ function AzulTable({
                     ))}
                   </div>
                   <CenterPool
-                    busy={busy || game.roundOver || game.gameOver}
+                    busy={!canDraft}
                     center={game.center}
                     onChoose={(tile) => chooseTile({ type: "center" }, tile)}
                     selected={pendingDraft?.source.type === "center"}
@@ -328,7 +351,7 @@ function AzulTable({
                 <PlayerBoard
                   active
                   current
-                  disabled={busy || game.roundOver || game.gameOver}
+                  disabled={!canDraft}
                   onDrop={handleDrop}
                   player={activePlayer}
                   simpleBoard={game.simpleBoard}
@@ -356,7 +379,7 @@ function AzulTable({
 
       {pendingDraft && activePlayer && (
         <PlacementModal
-          busy={busy || game.roundOver || game.gameOver}
+          busy={!canDraft}
           count={pendingCount}
           game={game}
           onCancel={() => setPendingDraft(null)}
@@ -375,7 +398,7 @@ function AzulTable({
         />
       )}
 
-      {!game.awaitingFactorySetup && (
+      {!aiOpponent && !game.awaitingFactorySetup && (
         <footer className="table-footer">
           <span>Local pass-and-play</span>
           <span>Turn order rotates with the seat at the bottom</span>

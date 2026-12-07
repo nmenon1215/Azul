@@ -50,9 +50,13 @@ public final class AzulPolicyValueNetwork implements AutoCloseable {
 
   private AzulPolicyValueNetwork(Path modelDirectory)
       throws IOException, MalformedModelException {
-    model = Model.newInstance(MODEL_NAME);
-    model.setBlock(createBlock());
-    model.load(modelDirectory, MODEL_NAME);
+    this();
+    try {
+      model.load(modelDirectory, MODEL_NAME);
+    } catch (IOException | MalformedModelException | RuntimeException | LinkageError exception) {
+      model.close();
+      throw exception;
+    }
   }
 
   public static AzulPolicyValueNetwork load(Path modelDirectory)

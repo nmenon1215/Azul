@@ -16,9 +16,16 @@ public final class GameDtos {
   }
 
   public record StartGameRequest(
-      @NotNull @Size(min = 2, max = 4) List<@NotBlank String> playerNames,
+      @NotNull @Size(min = 1, max = 4) List<@NotBlank String> playerNames,
       Boolean simpleBoard,
-      Boolean manualFactorySetup) {
+      Boolean manualFactorySetup,
+      String opponentModel) {
+  }
+
+  public record AiModelOption(String id, String label) {
+  }
+
+  public record AiMove(Integer factoryIndex, Tile tile, int patternLineIndex) {
   }
 
   public record ManualFactorySetupRequest(@NotNull List<List<Tile>> factories) {
@@ -59,7 +66,8 @@ public final class GameDtos {
       Map<Tile, Integer> center,
       Map<Tile, Integer> bag,
       Map<Tile, Integer> bowl,
-      List<PlayerState> players) {
+      List<PlayerState> players,
+      AiMove lastAiMove) {
   }
 
   public record FactoryState(int index, Map<Tile, Integer> tiles) {
@@ -68,6 +76,7 @@ public final class GameDtos {
   public record PlayerState(
       int index,
       String name,
+      String aiModel,
       int score,
       List<List<Tile>> wall,
       List<PatternLineState> patternLines,

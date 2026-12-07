@@ -1,4 +1,4 @@
-import type { Color, GameState, Tile } from "./types";
+import type { AiModelOption, Color, GameState, Tile } from "./types";
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? "";
 
@@ -43,14 +43,19 @@ export function getGame(): Promise<GameState> {
   return request<GameState>("/api/game");
 }
 
+export function getAiModels(): Promise<AiModelOption[]> {
+  return request<AiModelOption[]>("/api/game/ai-models");
+}
+
 export function createGame(
   playerNames: string[],
   simpleBoard: boolean,
   manualFactorySetup: boolean,
+  opponentModel?: string,
 ): Promise<GameState> {
   return request<GameState>("/api/game", {
     method: "POST",
-    body: JSON.stringify({ playerNames, simpleBoard, manualFactorySetup }),
+    body: JSON.stringify({ playerNames, simpleBoard, manualFactorySetup, opponentModel }),
   });
 }
 

@@ -1,5 +1,6 @@
 package api;
 
+import api.GameDtos.AiModelOption;
 import api.GameDtos.CenterDraftRequest;
 import api.GameDtos.FactoryDraftRequest;
 import api.GameDtos.GameStateResponse;
@@ -16,6 +17,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/game")
@@ -34,7 +37,12 @@ public class GameRestController {
         && request.manualFactorySetup();
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(gameService.startGame(
-            request.playerNames(), simpleBoard, manualFactorySetup));
+            request.playerNames(), simpleBoard, manualFactorySetup, request.opponentModel()));
+  }
+
+  @GetMapping("/ai-models")
+  public List<AiModelOption> getAiModels() {
+    return AiOpponent.listModels();
   }
 
   @GetMapping

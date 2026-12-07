@@ -1,7 +1,7 @@
 # Azul
 
 This repository contains the Java Azul model and controller, a Spring Boot API,
-and a React + TypeScript pass-and-play frontend.
+and a React + TypeScript frontend for local pass-and-play and AI matches.
 
 ## Run locally
 
@@ -27,6 +27,15 @@ Set `VITE_API_PROXY_TARGET` to use a different local API port, or
 The backend keeps one active game in memory. Starting a new game replaces it.
 The table view supports 2–4 local players, both board variants, and repeatable
 undo during the current process.
+
+To play the AI, select **Start a game**, set **Game mode** to **Play against AI**,
+then choose an **Opponent model**. AI matches use the classic two-player wall.
+The AI drafts automatically, including when it starts the next round. Undo
+rewinds your action and any AI move it triggered.
+
+The model picker includes the checkpoints in `models/` and **Uniform MCTS**,
+which uses tree search without a trained checkpoint. Save new checkpoints in
+their own subdirectory under `models/` to make them available in setup.
 
 Game setup can enable manual factory setup. Before the first round and after
 later rounds are scored, click one of the five tile colors to place it into the

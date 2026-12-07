@@ -10,6 +10,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.junit4.SpringRunner;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.hamcrest.Matchers.hasItems;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -21,6 +22,35 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 public class GameRestControllerTest {
   @Autowired
   private MockMvc mockMvc;
+
+  @Test
+  public void listsCheckpointsAndStartsAnAiGameWithOneHumanName() throws Exception {
+    mockMvc.perform(get("/api/game/ai-models"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[*].id",
+            hasItems("uniform", "azul", "azul-1000", "azul-200batches", "quick")));
+
+    mockMvc.perform(post("/api/game")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"playerNames\":[\"Alice\"],\"opponentModel\":\"uniform\"}"))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.currentPlayerName").value("Alice"))
+        .andExpect(jsonPath("$.players[1].aiModel").value("uniform"));
+
+    mockMvc.perform(post("/api/game")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"playerNames\":[\"Alice\"],\"opponentModel\":\"../models/azul\"}"))
+        .andExpect(status().isBadRequest());
+
+    mockMvc.perform(post("/api/game")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"playerNames\":[\"Alice\"],\"opponentModel\":\"uniform\",\"simpleBoard\":false}"))
+        .andExpect(status().isBadRequest());
+
+    mockMvc.perform(get("/api/game"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.players[1].aiModel").value("uniform"));
+  }
 
   @Test
   public void createsGameAndReportsPlayerNames() throws Exception {

@@ -1,5 +1,6 @@
 package api;
 
+import AI.AzulAction;
 import Controller.AzulController;
 import Model.AzulModel;
 import Model.Board;
@@ -7,10 +8,13 @@ import Model.Group;
 import Model.PatternLine;
 import Model.ROAzulModel;
 import Model.Tile;
+import api.GameDtos.AiMove;
 import api.GameDtos.FactoryState;
 import api.GameDtos.GameStateResponse;
 import api.GameDtos.PatternLineState;
 import api.GameDtos.PlayerState;
+
+import jakarta.annotation.PreDestroy;
 
 import org.springframework.stereotype.Service;
 
@@ -23,6 +27,7 @@ import java.util.NoSuchElementException;
 
 @Service
 public class GameService {
+  private static final int AI_PLAYER_INDEX = 1;
   private GameSession game;
 
   public synchronized GameStateResponse startGame(List<String> requestedNames, boolean simpleBoard) {
@@ -31,7 +36,17 @@ public class GameService {
 
   public synchronized GameStateResponse startGame(
       List<String> requestedNames, boolean simpleBoard, boolean manualFactorySetup) {
-    if (requestedNames == null || requestedNames.size() < 2 || requestedNames.size() > 4) {
+    return startGame(requestedNames, simpleBoard, manualFactorySetup, null);
+  }
+
+  public synchronized GameStateResponse startGame(
+      List<String> requestedNames, boolean simpleBoard, boolean manualFactorySetup,
+      String opponentModel) {
+    if (opponentModel != null) {
+      if (requestedNames == null || requestedNames.size() != 1 || !simpleBoard) {
+        throw new IllegalArgumentException("AI games require one human player and the classic wall");
+      }
+    } else if (requestedNames == null || requestedNames.size() < 2 || requestedNames.size() > 4) {
       throw new IllegalArgumentException("Azul requires between 2 and 4 player names");
     }
     List<String> names = new ArrayList<>();
@@ -41,8 +56,17 @@ public class GameService {
       }
       names.add(requestedName.trim());
     }
-    game = new GameSession(
-        names, new AzulModel(names.size(), simpleBoard, manualFactorySetup), manualFactorySetup);
+    int playerCount = opponentModel == null ? names.size() : 2;
+    AzulModel model = new AzulModel(playerCount, simpleBoard, manualFactorySetup);
+    AiOpponent opponent = opponentModel == null ? null : AiOpponent.load(opponentModel, model);
+    if (opponent != null) {
+      names.add("AI (" + opponent.option().label() + ")");
+    }
+    GameSession previousGame = game;
+    game = new GameSession(names, model, manualFactorySetup, opponent);
+    if (previousGame != null) {
+      previousGame.closeOpponent();
+    }
     return currentState();
   }
 
@@ -94,21 +118,43 @@ public class GameService {
     if (game.history.isEmpty()) {
       throw new IllegalStateException("There is no game action to undo");
     }
-    game.model = game.history.pop();
-    game.controller = new AzulController(game.model);
+    game.restore(game.history.pop());
     return currentState();
   }
 
   private void applyAction(Runnable action) {
-    AzulModel before = game.model.copy();
+    Snapshot before = new Snapshot(game.model.copy(), game.lastAiMove);
     try {
       action.run();
+      game.lastAiMove = null;
+      playAiTurn();
     } catch (RuntimeException exception) {
-      game.model = before;
-      game.controller = new AzulController(before);
+      game.restore(before);
       throw exception;
     }
     game.history.push(before);
+  }
+
+  private void playAiTurn() {
+    if (game.opponent == null || game.model.getCurrentPlayer() != AI_PLAYER_INDEX
+        || game.model.isGameOver() || game.model.isRoundOver()
+        || game.model.isAwaitingFactorySetup()) {
+      return;
+    }
+    AzulAction move = game.opponent.chooseMove(game.model, game.history.size());
+    move.apply(game.model);
+    game.lastAiMove = new AiMove(
+        move.getSource() == AzulAction.CENTER_SOURCE ? null : move.getSource(),
+        move.getTile(),
+        move.getDestination() == AzulAction.FLOOR_DESTINATION
+            ? Board.FLOOR_LINE : move.getDestination());
+  }
+
+  @PreDestroy
+  synchronized void close() {
+    if (game != null) {
+      game.closeOpponent();
+    }
   }
 
   private void requireGame() {
@@ -152,6 +198,7 @@ public class GameService {
       players.add(new PlayerState(
           player,
           game.playerNames.get(player),
+          player == AI_PLAYER_INDEX && game.opponent != null ? game.opponent.option().id() : null,
           board.getScore(),
           wall,
           patternLines,
@@ -177,23 +224,41 @@ public class GameService {
         model.getCenter(),
         model.getBag(),
         model.getBowl(),
-        players);
+        players,
+        game.lastAiMove);
+  }
+
+  private record Snapshot(AzulModel model, AiMove lastAiMove) {
   }
 
   private static final class GameSession {
     private final List<String> playerNames;
-    private final Deque<AzulModel> history;
+    private final Deque<Snapshot> history = new ArrayDeque<>();
     private final boolean manualFactorySetup;
+    private final AiOpponent opponent;
     private AzulModel model;
     private AzulController controller;
+    private AiMove lastAiMove;
 
     private GameSession(
-        List<String> playerNames, AzulModel model, boolean manualFactorySetup) {
+        List<String> playerNames, AzulModel model, boolean manualFactorySetup, AiOpponent opponent) {
       this.playerNames = List.copyOf(playerNames);
-      this.history = new ArrayDeque<>();
       this.manualFactorySetup = manualFactorySetup;
+      this.opponent = opponent;
       this.model = model;
       this.controller = new AzulController(model);
+    }
+
+    private void restore(Snapshot snapshot) {
+      model = snapshot.model();
+      controller = new AzulController(model);
+      lastAiMove = snapshot.lastAiMove();
+    }
+
+    private void closeOpponent() {
+      if (opponent != null) {
+        opponent.close();
+      }
     }
   }
 }
