@@ -7,6 +7,7 @@ import Model.Board;
 import Model.Group;
 import Model.PatternLine;
 import Model.ROAzulModel;
+import Model.RoundProjection;
 import Model.Tile;
 import api.GameDtos.AiMove;
 import api.GameDtos.FactoryState;
@@ -165,6 +166,7 @@ public class GameService {
 
   private GameStateResponse currentState() {
     ROAzulModel model = game.model;
+    RoundProjection roundProjection = model.getRoundProjection();
     List<FactoryState> factories = new ArrayList<>();
     List<Group> groups = model.getFactories();
     for (int i = 0; i < groups.size(); i++) {
@@ -200,6 +202,7 @@ public class GameService {
           game.playerNames.get(player),
           player == AI_PLAYER_INDEX && game.opponent != null ? game.opponent.option().id() : null,
           board.getScore(),
+          roundProjection.players().get(player),
           wall,
           patternLines,
           board.getFloorTiles(),
@@ -215,6 +218,8 @@ public class GameService {
         model.getRoundNumber(),
         model.isRoundOver(),
         model.isGameOver(),
+        roundProjection.minimumRoundsRemaining(),
+        roundProjection.willEndThisRound(),
         game.model.isSimpleBoard(),
         game.manualFactorySetup,
         game.model.isAwaitingFactorySetup(),

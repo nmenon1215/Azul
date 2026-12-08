@@ -221,8 +221,17 @@ function AzulTable({
             {game.gameOver && <span>Final scores are shown around the table.</span>}
             {game.roundOver && !game.gameOver && (
               <span>
-                {game.simpleBoard ? "Score the round to continue."
+                {game.simpleBoard ? "Score the round."
                   : "Set any open-wall placements, then score the round."}
+              </span>
+            )}
+            {game.willEndThisRound && (
+              <span>{game.simpleBoard ? "This is the final round." : "Projected final round."}</span>
+            )}
+            {!game.gameOver && !game.willEndThisRound && game.minimumRoundsRemaining !== null && (
+              <span>
+                Closest wall row needs {game.minimumRoundsRemaining} more{" "}
+                {game.minimumRoundsRemaining === 1 ? "tile" : "tiles"}.
               </span>
             )}
             {!aiOpponent && !game.roundOver && !game.gameOver && (
@@ -345,7 +354,7 @@ function AzulTable({
                   <span className="active-seat-dot" />
                   <strong>{activePlayer.name}</strong>
                   <span>
-                    YOUR SEAT · {activePlayer.score} POINTS
+                    {activePlayer.roundProjection.projectedScore} PROJECTED POINTS AFTER FLOOR
                   </span>
                 </div>
                 <PlayerBoard
@@ -559,7 +568,7 @@ function PlayerBoard({
         <div className="board-heading">
           <span className="board-name">{player.name}</span>
           <span className="board-score">
-            {player.score} <small>pts</small>
+            {player.roundProjection.scoreBeforeFloor} <small>pts before floor penalty</small>
           </span>
         </div>
       )}
@@ -786,8 +795,10 @@ function PlayerDetailModal({
         </header>
         <PlayerBoard player={player} simpleBoard={simpleBoard} />
         <div className="detail-score">
-          <span>Score <b>{player.score}</b></span>
-          <span>Floor penalty <b>{player.floorPenalty}</b></span>
+          <span>After floor penalty <b>{player.roundProjection.projectedScore}</b></span>
+          <span>Floor penalty <b>{player.roundProjection.floorPenalty}</b></span>
+          <span>Bonuses included <b>{player.roundProjection.bonusPoints}</b></span>
+          <span>Tiles in unfinished lines <b>{player.roundProjection.unfinishedPatternTiles}</b></span>
         </div>
       </section>
     </div>

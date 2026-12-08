@@ -97,6 +97,16 @@ public interface ROAzulModel {
   boolean isGameOver();
 
   /**
+   * Projects the round using the pattern lines already full and the current wall placements.
+   * The classic-wall estimate counts how many more one-tile round placements the closest row
+   * needs. It is zero if the current placements will end the game or the game has already ended.
+   * Open placement has no round estimate while further wall placements are needed.
+   *
+   * @return immutable projections for all players in seat order
+   */
+  RoundProjection getRoundProjection();
+
+  /**
    * Returns the board belonging to the requested player.
    *
    * @param player the player index

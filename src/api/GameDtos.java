@@ -1,5 +1,6 @@
 package api;
 
+import Model.RoundProjection;
 import Model.Tile;
 
 import jakarta.validation.constraints.Max;
@@ -57,6 +58,8 @@ public final class GameDtos {
       int roundNumber,
       boolean roundOver,
       boolean gameOver,
+      Integer minimumRoundsRemaining,
+      boolean willEndThisRound,
       boolean simpleBoard,
       boolean manualFactorySetup,
       boolean awaitingFactorySetup,
@@ -78,6 +81,7 @@ public final class GameDtos {
       String name,
       String aiModel,
       int score,
+      RoundProjection.Player roundProjection,
       List<List<Tile>> wall,
       List<PatternLineState> patternLines,
       Map<Tile, Integer> floorTiles,

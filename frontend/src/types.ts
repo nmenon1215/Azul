@@ -27,11 +27,21 @@ export interface PatternLineState {
   plannedColumn: number | null;
 }
 
+export interface PlayerRoundProjection {
+  scoreBeforeFloor: number;
+  projectedScore: number;
+  bonusPoints: number;
+  floorPenalty: number;
+  unfinishedPatternTiles: number;
+  wallRowSpacesRemaining: number;
+}
+
 export interface PlayerState {
   index: number;
   name: string;
   aiModel: string | null;
   score: number;
+  roundProjection: PlayerRoundProjection;
   wall: Tile[][];
   patternLines: PatternLineState[];
   floorTiles: Partial<Record<Tile, number>>;
@@ -47,6 +57,8 @@ export interface GameState {
   roundNumber: number;
   roundOver: boolean;
   gameOver: boolean;
+  minimumRoundsRemaining: number | null;
+  willEndThisRound: boolean;
   simpleBoard: boolean;
   manualFactorySetup: boolean;
   awaitingFactorySetup: boolean;

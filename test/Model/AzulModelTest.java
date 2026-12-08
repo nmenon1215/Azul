@@ -3,6 +3,7 @@ package Model;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -54,6 +55,82 @@ public class AzulModelTest {
     Assert.assertEquals("first tile scores one, then the vertical tile scores two",
         3, board.resolveScore());
     Assert.assertEquals("running score includes both sequential placements", 3, board.getScore());
+  }
+
+  @Test
+  public void projectsRoundScoreFloorAndCarryoverWithoutChangingTheBoard() {
+    Board board = new Board(true);
+    board.fillPatternLine(1, Tile.ICE, 2);
+    Assert.assertEquals(1, board.projectRound().scoreBeforeFloor());
+    board.fillPatternLine(0, Tile.BLUE, 1);
+    board.fillPatternLine(2, Tile.YELLOW, 2);
+    board.fillPatternLine(Board.FLOOR_LINE, Tile.RED, 1);
+
+    RoundProjection.Player projection = board.projectRound();
+    Assert.assertEquals(new RoundProjection.Player(3, 2, 0, -1, 2, 4), projection);
+    Assert.assertEquals(0, board.getScore());
+    Assert.assertNull(board.getWall()[0][0]);
+    Assert.assertTrue(board.getPatternLine(0).isFull());
+    Assert.assertEquals(1, board.getFloorLineCount());
+
+    board.resolveRound();
+    Assert.assertEquals(projection.projectedScore(), board.getScore());
+    Assert.assertEquals(projection.unfinishedPatternTiles(), board.getPatternLine(2).getCount());
+  }
+
+  @Test
+  public void projectsFinalRoundAsSoonAsAGameEndingPatternLineFills() {
+    AzulModel model = new AzulModel(2, true, 17L, true);
+    Tile[] colors = {Tile.BLUE, Tile.YELLOW, Tile.RED, Tile.BLACK, Tile.ICE};
+    for (int round = 0; round < colors.length; round++) {
+      Tile color = colors[round];
+      model.setManualFactoryContents(
+          Collections.nCopies(model.getNumFactories(), List.of(color, color, color, color)));
+      RoundProjection beforeDraft = model.getRoundProjection();
+      Assert.assertEquals(Integer.valueOf(5 - round), beforeDraft.minimumRoundsRemaining());
+      Assert.assertFalse(beforeDraft.willEndThisRound());
+
+      model.takeFromFactory(0, color, 0);
+
+      RoundProjection projection = model.getRoundProjection();
+      boolean lastRound = round == colors.length - 1;
+      Assert.assertEquals(Integer.valueOf(4 - round), projection.minimumRoundsRemaining());
+      Assert.assertEquals(lastRound, projection.willEndThisRound());
+      Assert.assertFalse(model.isRoundOver());
+      Assert.assertFalse(model.isGameOver());
+      Assert.assertEquals(lastRound ? 2 : 0, projection.players().get(0).bonusPoints());
+      Assert.assertEquals(0, projection.players().get(1).scoreBeforeFloor());
+
+      drainRound(model);
+      int projectedScore = model.getRoundProjection().players().get(0).projectedScore();
+      model.finishRound(true);
+      Assert.assertEquals(projectedScore, model.getPlayerBoard(0).getScore());
+    }
+    Assert.assertTrue(model.isGameOver());
+    Assert.assertFalse(model.getRoundProjection().willEndThisRound());
+    Assert.assertEquals(Integer.valueOf(0), model.getRoundProjection().minimumRoundsRemaining());
+  }
+
+  @Test
+  public void openWallProjectionRespondsToPlannedPlacements() {
+    AzulModel model = new AzulModel(2, false, 17L);
+    Assert.assertNull(model.getRoundProjection().minimumRoundsRemaining());
+
+    Board board = new Board(false);
+    Tile[] rowColors = {Tile.BLUE, Tile.YELLOW, Tile.RED, Tile.BLACK};
+    for (int col = 0; col < rowColors.length; col++) {
+      board.fillPatternLine(0, rowColors[col], 1);
+      board.setWallPlacement(0, 0, col);
+      board.resolveScore();
+    }
+    board.fillPatternLine(1, Tile.ICE, 2);
+    board.setWallPlacement(1, 1, 4);
+    Assert.assertEquals(1, board.projectRound().wallRowSpacesRemaining());
+
+    board.setWallPlacement(1, 0, 4);
+    Assert.assertEquals(0, board.projectRound().wallRowSpacesRemaining());
+    Assert.assertEquals(2, board.projectRound().bonusPoints());
+    Assert.assertNull(board.getWall()[0][4]);
   }
 
   @Test

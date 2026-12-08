@@ -310,6 +310,26 @@ public class AzulModel implements MutableAzulModel {
     return gameOver;
   }
 
+  @Override
+  public RoundProjection getRoundProjection() {
+    List<RoundProjection.Player> players = playerBoards.stream().map(Board::projectRound).toList();
+    int spacesRemaining = players.stream()
+        .mapToInt(RoundProjection.Player::wallRowSpacesRemaining)
+        .min()
+        .orElseThrow();
+    boolean willEndThisRound = !gameOver && (spacesRemaining == 0 || willExhaustTileSupply());
+    Integer minimumRoundsRemaining = simpleBoard ? spacesRemaining : null;
+    if (gameOver || willEndThisRound) {
+      minimumRoundsRemaining = 0;
+    }
+    return new RoundProjection(minimumRoundsRemaining, willEndThisRound, players);
+  }
+
+  private boolean willExhaustTileSupply() {
+    return availableTilesForRound() == 0 && !awaitingFactorySetup && isRoundOver()
+        && playerBoards.stream().allMatch(board -> board.copy().resolveRound().isEmpty());
+  }
+
   /**
    * Indicates whether a round is waiting for manual factory contents.
    *

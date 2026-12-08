@@ -348,7 +348,7 @@ public class Board {
 
   Map<Tile, Integer> resolveRound() {
     resolveCompletedLines(deferredDiscards);
-    score = Math.max(0, score + getFloorPenalty());
+    score = scoreAfterFloorPenalty();
     for (Tile tile : floorLine) {
       if (tile != Tile.MARKER) {
         addDiscard(deferredDiscards, tile, 1);
@@ -358,13 +358,42 @@ public class Board {
     return drainDiscardedTiles();
   }
 
-  boolean hasCompletedRow() {
-    for (int row = 0; row < WALL_SIZE; row++) {
-      if (isRowComplete(row)) {
-        return true;
-      }
+  RoundProjection.Player projectRound() {
+    Board projected = copy();
+    projected.resolveCompletedLines(projected.deferredDiscards);
+    int unfinishedPatternTiles = 0;
+    for (PatternLine line : projected.patternLines) {
+      unfinishedPatternTiles += line.getCount();
     }
-    return false;
+    return new RoundProjection.Player(
+        projected.score,
+        projected.scoreAfterFloorPenalty(),
+        projected.calculateBonusPoints(),
+        projected.getFloorPenalty(),
+        unfinishedPatternTiles,
+        projected.wallRowSpacesRemaining());
+  }
+
+  private int scoreAfterFloorPenalty() {
+    return Math.max(0, score + getFloorPenalty());
+  }
+
+  boolean hasCompletedRow() {
+    return wallRowSpacesRemaining() == 0;
+  }
+
+  private int wallRowSpacesRemaining() {
+    int fewestSpaces = WALL_SIZE;
+    for (Tile[] row : wall) {
+      int spaces = 0;
+      for (Tile tile : row) {
+        if (tile == null) {
+          spaces++;
+        }
+      }
+      fewestSpaces = Math.min(fewestSpaces, spaces);
+    }
+    return fewestSpaces;
   }
 
   Board copy() {
@@ -461,15 +490,6 @@ public class Board {
       return 1;
     }
     return (horizontal > 1 ? horizontal : 0) + (vertical > 1 ? vertical : 0);
-  }
-
-  private boolean isRowComplete(int row) {
-    for (int col = 0; col < WALL_SIZE; col++) {
-      if (wall[row][col] == null) {
-        return false;
-      }
-    }
-    return true;
   }
 
   private int simpleWallColumn(int row, Tile tile) {

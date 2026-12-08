@@ -10,6 +10,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.junit4.SpringRunner;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.Collections;
+
 import static org.hamcrest.Matchers.hasItems;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -53,6 +55,33 @@ public class GameRestControllerTest {
   }
 
   @Test
+  public void listsTheNnueCheckpointAndPlaysItsReply() throws Exception {
+    mockMvc.perform(get("/api/game/ai-models"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[*].id", hasItems("nnue")));
+
+    mockMvc.perform(post("/api/game")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"playerNames\":[\"Alice\"],\"opponentModel\":\"nnue\","
+                + "\"manualFactorySetup\":true}"))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.players[1].aiModel").value("nnue"));
+
+    String factory = "[\"BLUE\",\"YELLOW\",\"RED\",\"BLACK\"]";
+    mockMvc.perform(post("/api/game/actions/factories/manual")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"factories\":[" + String.join(",", Collections.nCopies(5, factory)) + "]}"))
+        .andExpect(status().isOk());
+
+    mockMvc.perform(post("/api/game/actions/factory")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"factoryIndex\":0,\"tile\":\"BLUE\",\"patternLineIndex\":0}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.currentPlayerName").value("Alice"))
+        .andExpect(jsonPath("$.lastAiMove.tile").exists());
+  }
+
+  @Test
   public void createsGameAndReportsPlayerNames() throws Exception {
     mockMvc.perform(post("/api/game")
             .contentType(MediaType.APPLICATION_JSON)
@@ -68,6 +97,34 @@ public class GameRestControllerTest {
     mockMvc.perform(get("/api/game"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.players[1].name").value("Bob"));
+  }
+
+  @Test
+  public void exposesLiveScoreAndRoundForecastDuringDrafting() throws Exception {
+    mockMvc.perform(post("/api/game")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"playerNames\":[\"Alice\",\"Bob\"],\"manualFactorySetup\":true}"))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.minimumRoundsRemaining").value(5));
+
+    String blueFactory = "[\"BLUE\",\"BLUE\",\"BLUE\",\"BLUE\"]";
+    mockMvc.perform(post("/api/game/actions/factories/manual")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"factories\":["
+                + String.join(",", Collections.nCopies(5, blueFactory)) + "]}"))
+        .andExpect(status().isOk());
+
+    mockMvc.perform(post("/api/game/actions/factory")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"factoryIndex\":0,\"tile\":\"BLUE\",\"patternLineIndex\":0}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.minimumRoundsRemaining").value(4))
+        .andExpect(jsonPath("$.willEndThisRound").value(false))
+        .andExpect(jsonPath("$.players[0].score").value(0))
+        .andExpect(jsonPath("$.players[0].roundProjection.scoreBeforeFloor").value(1))
+        .andExpect(jsonPath("$.players[0].roundProjection.projectedScore").value(0))
+        .andExpect(jsonPath("$.players[0].roundProjection.floorPenalty").value(-4))
+        .andExpect(jsonPath("$.players[1].roundProjection.scoreBeforeFloor").value(0));
   }
 
   @Test
