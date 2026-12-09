@@ -60,6 +60,63 @@ the current planned or automatic wall placements.
 
 ## Train the Azul agent
 
+### Paper-inspired NNUE with self-play
+
+Start the baseline run from the repository root:
+
+```powershell
+mvn compile exec:java "-Dexec.mainClass=AI.AzulTrain" "-Dexec.args=nnue-paper models/paper-baseline 3 128 2 42 baseline"
+```
+
+After the output directory, the optional arguments are training rounds, self-play
+games per round, search depth in drafts, random seed, and architecture. They
+default to `3 128 2 42 baseline`. Use a fresh or empty output directory for each
+run. Under `models/`, the saved checkpoint appears in the opponent picker.
+
+The command first benchmarks its starting projection evaluator against the
+included `nnue` and `my-nnue` checkpoints over 10 seat-swapped seed pairs each.
+It then generates every training game through self-play. Both seats use the same
+evaluator with occasional random drafts for variety. Whole games are reserved
+for validation, and automated matches against the previous evaluator and other
+candidates determine each round's winner. The winner teaches the next round. A
+final tournament among the round winners determines the saved `azul-nnue.bin`.
+`training.log` records the validation losses, seed ranges, and match results.
+You can play the saved model whenever you like. Human games are optional and
+have no role in training or checkpoint selection.
+
+The baseline uses a `128 × 16 × 16 × 1` network with a sparse incremental first
+layer, ReLU hidden layers, and a tanh value output. It reconstructs the paper's
+method using Java game-state features, floating-point weights, and fixed search
+depths with a single semirandom factory refill at a round boundary. The trainer
+fits a blend of final outcomes and score margins. Research matches use completed
+wall rows to break points ties. The paper's heuristics 350 was trained using its
+authors' data and search engine. See the [thesis, §§5.3.3, 7.8, and 8.1–8.2](https://jakubkowalski.tech/Supervising/Rzepecki2025ImplementingSuperhuman.pdf#page=79).
+
+Once the baseline is ready, start the `wide` (`128 × 32 × 16 × 1`) and `compact`
+(`64 × 32 × 16 × 1`) runs. Using the same seed and settings gives all three the
+same first-round self-play data and training budget.
+
+```powershell
+mvn compile exec:java "-Dexec.mainClass=AI.AzulTrain" "-Dexec.args=nnue-paper models/paper-wide 3 128 2 42 wide"
+mvn compile exec:java "-Dexec.mainClass=AI.AzulTrain" "-Dexec.args=nnue-paper models/paper-compact 3 128 2 42 compact"
+mvn compile exec:java "-Dexec.mainClass=AI.AzulTournament" "-Dexec.args=round-robin 100 100 1000042 2 models/paper-baseline models/paper-wide models/paper-compact"
+```
+
+Set `$azulWinner` to the winning directory from the round robin. Run the final
+benchmark on a separate seed range. Each opponent plays 200 games at 100
+simulations per move for Uniform MCTS or depth 2 for alpha-beta. The output
+reports wins, losses, draws, match score (half a point per draw), and average
+move time. `paper-heuristic` uses the starting projection evaluator with the
+same search as the trained model. If you change the training seed or budget,
+use benchmark seeds outside the range recorded in `training.log`.
+
+```powershell
+$azulWinner = 'models/paper-baseline'
+foreach ($azulOpponent in 'models/nnue', 'models/my-nnue', 'paper-heuristic', 'uniform') {
+  mvn compile exec:java "-Dexec.mainClass=AI.AzulTournament" "-Dexec.args=$azulWinner $azulOpponent 100 100 2000042 2"
+}
+```
+
 ### NNUE with alpha-beta search
 
 Train a value network for classic two-player Azul with:

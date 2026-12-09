@@ -1,12 +1,16 @@
 package AI;
 
 import Model.AzulModel;
+import Model.Board;
 import Model.Tile;
+import api.GameRestController;
+import api.GameService;
 import org.junit.Assert;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
@@ -94,6 +98,138 @@ public class AzulNnueTest {
       }
     }
     Assert.assertTrue(game.isGameOver());
+  }
+
+  @Test
+  public void paperArchitecturesUpdateTrainAndReload() throws Exception {
+    AzulModel game = new AzulModel(2, true, 68L);
+    AzulPaperFeatures.Position initial = AzulPaperFeatures.encode(game, 0);
+    encoder.legalActions(game).get(0).apply(game);
+    AzulPaperFeatures.Position drafted = AzulPaperFeatures.encode(game, 0);
+    for (AzulPaperNetwork.Architecture architecture : AzulPaperNetwork.Architecture.values()) {
+      AzulPaperNetwork network = AzulPaperNetwork.initialize(architecture, 17L);
+      AzulPaperNetwork.Accumulator parent = network.accumulate(initial, null);
+      float[] original = parent.hidden().clone();
+      AzulPaperNetwork.Accumulator incremental = network.accumulate(drafted, parent);
+      Assert.assertArrayEquals(network.accumulate(drafted, null).hidden(), incremental.hidden(), 0.000002f);
+      Assert.assertArrayEquals(original, parent.hidden(), 0.0f);
+
+      float before = network.estimate(incremental);
+      AzulPaperNetwork.Optimizer optimizer = network.new Optimizer();
+      optimizer.addExample(drafted, 1.0f);
+      optimizer.step(0.001f);
+      float trained = network.estimate(network.accumulate(drafted, null));
+      Assert.assertTrue(trained > before);
+
+      Path directory = temporaryFolder.newFolder().toPath();
+      AzulNnue.savePaper(directory, network);
+      AzulPaperNetwork loaded = AzulNnue.load(directory).paper();
+      Assert.assertEquals(trained, loaded.estimate(loaded.accumulate(drafted, null)), 0.0f);
+    }
+  }
+
+  @Test
+  public void paperSearchCrossesRoundWithExpectedSupplyAndDoesNotChangeTheLiveGame() {
+    AzulModel game = new AzulModel(2, true, 17L, true);
+    game.setManualFactoryContents(Collections.nCopies(5, List.of(Tile.BLUE, Tile.BLUE, Tile.BLUE, Tile.BLUE)));
+    for (int factory = 0; factory < 4; factory++) {
+      game.takeFromFactory(factory, Tile.BLUE, Board.FLOOR_LINE);
+    }
+    float[] original = encoder.encode(game);
+    int player = game.getCurrentPlayer();
+    AzulPaperNetwork network = AzulPaperNetwork.initialize(AzulPaperNetwork.Architecture.COMPACT, 17L);
+    AzulAction chosen = AzulAlphaBeta.forPaper(network, 2).chooseMove(game);
+    Assert.assertTrue(encoder.legalActions(game).contains(chosen));
+    Assert.assertArrayEquals(original, encoder.encode(game), 0.0f);
+
+    AzulModel child = game.copyWithRandomSeed(101L);
+    chosen.apply(child);
+    AzulRoundRefill.finishRound(child);
+    Assert.assertEquals(2, child.getRoundNumber());
+    Assert.assertFalse(child.isAwaitingFactorySetup());
+    for (Tile color : AzulRoundRefill.COLORS) {
+      int count = child.getFactories().stream().mapToInt(factory -> factory.getTiles().getOrDefault(color, 0)).sum();
+      Assert.assertEquals(color == Tile.BLUE ? 0 : 5, count);
+    }
+    AzulModel secondCopy = game.copyWithRandomSeed(102L);
+    chosen.apply(secondCopy);
+    AzulRoundRefill.finishRound(secondCopy);
+    Assert.assertArrayEquals(encoder.encode(child), encoder.encode(secondCopy), 0.0f);
+
+    float optimum = paperReferenceValue(network, game, player, 2);
+    Assert.assertEquals(optimum, paperReferenceValue(network, child, player, 1), 0.000002f);
+  }
+
+  @Test
+  public void paperSelfPlayBenchmarksAndSelectsTheBestRound() throws Exception {
+    Path output = temporaryFolder.newFolder().toPath();
+    Path references = temporaryFolder.newFolder().toPath();
+    Path legacy = references.resolve("nnue");
+    AzulNnue.initialize(3L).save(legacy, 1.0f);
+    new AzulPaperTrainer().train(output, references, 2, 2, 1, 17L,
+        AzulPaperNetwork.Architecture.COMPACT);
+    String report = Files.readString(output.resolve("training.log"));
+    Assert.assertTrue(report.contains("Starting benchmark vs nnue"));
+    Assert.assertTrue(report.contains("Starting benchmark skipped"));
+    Assert.assertTrue(report.contains("validation positions"));
+    Assert.assertTrue(report.contains("Checkpoint playoff"));
+    Assert.assertTrue(report.contains("Round winners tournament"));
+    Assert.assertTrue(report.contains("Saved azul-nnue.bin from round"));
+    AzulModel game = new AzulModel(2, true, 18L);
+    Assert.assertTrue(encoder.legalActions(game).contains(
+        new AzulAlphaBeta(AzulNnue.load(output), 1).chooseMove(game)));
+    AzulTournament.main(new String[] {"round-robin", "1", "1", "70", "1",
+        output.toString(), legacy.toString(), "paper-heuristic"});
+  }
+
+  @Test
+  public void paperCheckpointAppearsInThePickerAndPlaysThroughTheApi() throws Exception {
+    Path directory = Files.createTempDirectory(Path.of("models"), "test-paper-");
+    try {
+      String name = directory.getFileName().toString();
+      AzulNnue.savePaper(directory,
+          AzulPaperNetwork.initialize(AzulPaperNetwork.Architecture.COMPACT, 17L));
+      GameService service = new GameService();
+      Assert.assertTrue(new GameRestController(service).getAiModels().stream()
+          .anyMatch(model -> name.equals(model.id())));
+      var game = service.startGame(List.of("Alice"), true, false, name);
+      Tile tile = game.factories().get(0).tiles().keySet().iterator().next();
+      Assert.assertNotNull(service.draftFromFactory(0, tile, 0).lastAiMove());
+    } finally {
+      Files.deleteIfExists(directory.resolve(AzulNnue.CHECKPOINT));
+      Files.delete(directory);
+    }
+  }
+
+  @Test
+  public void paperTerminalValuePrefersPointsThenCompletedRows() {
+    Assert.assertEquals(0, new AzulGameResult(0, 0).outcome());
+    Assert.assertEquals(1, new AzulGameResult(0, 1).outcome());
+    Assert.assertEquals(-1, new AzulGameResult(0, -1).outcome());
+    Assert.assertTrue(new AzulGameResult(1, -5).searchValue()
+        > new AzulGameResult(0, 1).searchValue());
+    Assert.assertTrue(new AzulGameResult(0, 1).searchValue() > 1.0f);
+  }
+
+  private float paperReferenceValue(AzulPaperNetwork network, AzulModel model, int player, int depth) {
+    if (model.isGameOver()) {
+      return AzulGameResult.from(model, player).searchValue();
+    }
+    if (depth == 0) {
+      return network.estimate(network.accumulate(AzulPaperFeatures.encode(model, player), null));
+    }
+    boolean maximizing = model.getCurrentPlayer() == player;
+    float value = maximizing ? Float.NEGATIVE_INFINITY : Float.POSITIVE_INFINITY;
+    for (AzulAction action : encoder.legalActions(model)) {
+      AzulModel child = model.copy();
+      action.apply(child);
+      if (child.isRoundOver()) {
+        AzulRoundRefill.finishRound(child);
+      }
+      float reply = paperReferenceValue(network, child, player, depth - 1);
+      value = maximizing ? Math.max(value, reply) : Math.min(value, reply);
+    }
+    return value;
   }
 
   private float referenceValue(AzulNnue network, AzulModel model, int player, int depth) {

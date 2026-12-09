@@ -6,44 +6,68 @@ import ai.djl.MalformedModelException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Locale;
 import java.util.function.Function;
+import java.util.function.LongFunction;
 
 /**
  * Runs reproducible two-player matches between Azul agents.
  */
 public final class AzulTournament {
   public static void main(String[] args) throws IOException, MalformedModelException {
-    if (args.length < 2 || args.length > 6) {
+    boolean roundRobin = args.length > 0 && "round-robin".equals(args[0]);
+    if (roundRobin ? args.length < 7 : args.length < 2 || args.length > 6) {
       throw new IllegalArgumentException(
-          "Usage: AzulTournament <model-directory|uniform|heuristic> <model-directory|uniform|heuristic>"
-              + " [seed-pairs] [simulations-per-move] [seed] [nnue-search-depth]");
+          "Usage: AzulTournament <agent> <agent>"
+              + " [seed-pairs] [simulations-per-move] [seed] [nnue-search-depth]\n"
+              + "       AzulTournament round-robin <seed-pairs> <simulations-per-move> <seed>"
+              + " <nnue-search-depth> <agent> <agent> [agent ...]\n"
+              + "Agents: model-directory, uniform, heuristic, or paper-heuristic");
     }
-    int seedPairs = args.length > 2 ? Integer.parseInt(args[2]) : 10;
-    int simulations = args.length > 3 ? Integer.parseInt(args[3]) : 100;
-    long seed = args.length > 4 ? Long.parseLong(args[4]) : 42L;
-    int depth = args.length > 5 ? Integer.parseInt(args[5]) : AzulAlphaBeta.DEFAULT_DEPTH;
+    int offset = roundRobin ? 1 : 2;
+    String[] entrants = roundRobin ? Arrays.copyOfRange(args, 5, args.length) : Arrays.copyOf(args, 2);
+    int seedPairs = args.length > offset ? Integer.parseInt(args[offset]) : 10;
+    int simulations = args.length > offset + 1 ? Integer.parseInt(args[offset + 1]) : 100;
+    long seed = args.length > offset + 2 ? Long.parseLong(args[offset + 2]) : 42L;
+    int depth = args.length > offset + 3 ? Integer.parseInt(args[offset + 3]) : AzulAlphaBeta.DEFAULT_DEPTH;
     if (seedPairs < 1 || simulations < 1 || depth < 1) {
       throw new IllegalArgumentException("Seed pairs, simulations, and search depth must be positive");
     }
 
-    AzulTournament tournament = new AzulTournament();
-    try (Agent first = loadAgent(args[0], depth);
-         Agent second = loadAgent(args[1], depth)) {
-      long[] results = new long[3];
-      for (int pair = 0; pair < seedPairs; pair++) {
-        long gameSeed = seed + pair;
-        long zeroSeed = gameSeed ^ 0x243F6A8885A308D3L;
-        long oneSeed = gameSeed ^ 0x13198A2E03707344L;
-        int forward = tournament.play(first.moves(simulations, zeroSeed),
-            second.moves(simulations, oneSeed), gameSeed).getWinner();
-        int reversed = tournament.play(second.moves(simulations, zeroSeed),
-            first.moves(simulations, oneSeed), gameSeed).getWinner();
-        results[forward < 0 ? 2 : forward]++;
-        results[reversed < 0 ? 2 : 1 - reversed]++;
+    Agent[] agents = new Agent[entrants.length];
+    Standing[] standings = new Standing[entrants.length];
+    try {
+      for (int i = 0; i < agents.length; i++) {
+        agents[i] = loadAgent(entrants[i], depth);
+        standings[i] = new Standing(entrants[i]);
       }
-      System.out.printf("%d games across %d seeds%n", 2L * seedPairs, seedPairs);
-      System.out.printf("A (%s) wins %d%nB (%s) wins %d%nDraws %d%n",
-          args[0], results[0], args[1], results[1], results[2]);
+      for (int first = 0; first < agents.length; first++) {
+        for (int second = first + 1; second < agents.length; second++) {
+          Agent a = agents[first];
+          Agent b = agents[second];
+          DuelResult result = duel(gameSeed -> a.moves(simulations, gameSeed),
+              gameSeed -> b.moves(simulations, gameSeed), seedPairs, seed);
+          System.out.println(result.describe(entrants[first], entrants[second]));
+          standings[first].add(result.aWins(), result.bWins(), result.draws());
+          standings[second].add(result.bWins(), result.aWins(), result.draws());
+        }
+      }
+      if (roundRobin) {
+        Arrays.sort(standings, Comparator.comparingLong(Standing::points).reversed());
+        System.out.println("Round-robin standings");
+        for (Standing standing : standings) {
+          System.out.printf(Locale.ROOT, "%s | %d wins, %d losses, %d draws | %.1f%%%n",
+              standing.name, standing.wins, standing.losses, standing.draws, standing.score() * 100);
+        }
+      }
+    } finally {
+      for (Agent agent : agents) {
+        if (agent != null) {
+          agent.close();
+        }
+      }
     }
   }
 
@@ -54,6 +78,9 @@ public final class AzulTournament {
     }
     if ("heuristic".equals(argument)) {
       return new Agent(new AzulAlphaBeta(AzulNnue.initialize(0L), depth), null);
+    }
+    if ("paper-heuristic".equals(argument)) {
+      return new Agent(AzulAlphaBeta.forPaperProjection(depth), null);
     }
     Path directory = Path.of(argument);
     if (Files.isRegularFile(directory.resolve(AzulNnue.CHECKPOINT))) {
@@ -88,8 +115,112 @@ public final class AzulTournament {
     }
     int scoreZero = game.getPlayerBoard(0).getScore();
     int scoreOne = game.getPlayerBoard(1).getScore();
-    int winner = scoreZero == scoreOne ? -1 : (scoreZero > scoreOne ? 0 : 1);
+    int outcome = Integer.compare(scoreZero, scoreOne);
+    if (outcome == 0) {
+      outcome = AzulGameResult.from(game, 0).outcome();
+    }
+    int winner = outcome == 0 ? -1 : (outcome > 0 ? 0 : 1);
     return new MatchResult(winner, scoreZero, scoreOne);
+  }
+
+  static DuelResult duel(AzulAlphaBeta first, AzulAlphaBeta second, int seedPairs, long seed) {
+    return duel(ignored -> first::chooseMove, ignored -> second::chooseMove, seedPairs, seed);
+  }
+
+  private static DuelResult duel(LongFunction<Function<AzulModel, AzulAction>> first,
+      LongFunction<Function<AzulModel, AzulAction>> second, int seedPairs, long seed) {
+    AzulTournament tournament = new AzulTournament();
+    long[] wins = new long[2];
+    long draws = 0;
+    MoveClock a = new MoveClock();
+    MoveClock b = new MoveClock();
+    for (int pair = 0; pair < seedPairs; pair++) {
+      long gameSeed = seed + pair;
+      long zeroSeed = gameSeed ^ 0x243F6A8885A308D3L;
+      long oneSeed = gameSeed ^ 0x13198A2E03707344L;
+      int forward = tournament.play(a.time(first.apply(zeroSeed)), b.time(second.apply(oneSeed)),
+          gameSeed).getWinner();
+      int reversed = tournament.play(b.time(second.apply(zeroSeed)), a.time(first.apply(oneSeed)),
+          gameSeed).getWinner();
+      if (forward < 0) {
+        draws++;
+      } else {
+        wins[forward]++;
+      }
+      if (reversed < 0) {
+        draws++;
+      } else {
+        wins[1 - reversed]++;
+      }
+    }
+    return new DuelResult(wins[0], wins[1], draws, a.milliseconds(), b.milliseconds());
+  }
+
+  record DuelResult(long aWins, long bWins, long draws, double aMilliseconds, double bMilliseconds) {
+    long aPoints() {
+      return 2 * aWins + draws;
+    }
+
+    long bPoints() {
+      return 2 * bWins + draws;
+    }
+
+    double aScore() {
+      return aPoints() / (double) (aPoints() + bPoints());
+    }
+
+    String describe(String first, String second) {
+      long games = aWins + bWins + draws;
+      return String.format(Locale.ROOT,
+          "%d games across %d seeds%nA (%s) wins %d%nB (%s) wins %d%nDraws %d%n"
+              + "Match score A %.1f%% | B %.1f%%%nAverage move time A %.3f ms | B %.3f ms",
+          games, games / 2, first, aWins, second, bWins, draws, aScore() * 100,
+          (1.0 - aScore()) * 100, aMilliseconds, bMilliseconds);
+    }
+  }
+
+  private static final class MoveClock {
+    private long elapsed;
+    private long moves;
+
+    Function<AzulModel, AzulAction> time(Function<AzulModel, AzulAction> choose) {
+      return game -> {
+        long start = System.nanoTime();
+        AzulAction action = choose.apply(game);
+        elapsed += System.nanoTime() - start;
+        moves++;
+        return action;
+      };
+    }
+
+    double milliseconds() {
+      return moves == 0 ? 0.0 : elapsed / (1_000_000.0 * moves);
+    }
+  }
+
+  private static final class Standing {
+    private final String name;
+    private long wins;
+    private long losses;
+    private long draws;
+
+    Standing(String name) {
+      this.name = name;
+    }
+
+    void add(long wins, long losses, long draws) {
+      this.wins += wins;
+      this.losses += losses;
+      this.draws += draws;
+    }
+
+    long points() {
+      return 2 * wins + draws;
+    }
+
+    double score() {
+      return points() / (2.0 * (wins + losses + draws));
+    }
   }
 
   private static Function<AzulModel, AzulAction> mctsMoves(
