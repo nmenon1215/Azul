@@ -54,6 +54,34 @@ public class GameServiceTest {
   }
 
   @Test
+  public void finalScoreKeepsTheRowBonusAfterAFloorPenaltyAndTheLastAiDraft() {
+    GameService service = new GameService();
+    GameStateResponse state = service.startGame(List.of("Alice"), true, true, "uniform");
+    for (Tile color : List.of(Tile.BLUE, Tile.YELLOW, Tile.RED, Tile.BLACK, Tile.ICE)) {
+      List<List<Tile>> factories = fullFactories(state, color);
+      if (color == Tile.ICE) {
+        // One mixed factory adds a sixth draft, so the AI gets the last turn.
+        factories.set(factories.size() - 1, List.of(Tile.ICE, Tile.ICE, Tile.BLUE, Tile.BLUE));
+      }
+      service.setManualFactoryContents(factories);
+      service.draftFromFactory(0, color, 0);
+      drainRound(service);
+      if (color != Tile.ICE) {
+        state = service.finishRound();
+      }
+    }
+
+    GameStateResponse finalDraft = service.getState();
+    Assert.assertNotNull(finalDraft.lastAiMove());
+    Assert.assertTrue(finalDraft.willEndThisRound());
+    Assert.assertEquals(2, finalDraft.players().get(0).roundProjection().projectedScore());
+
+    GameStateResponse finished = service.finishRound();
+    Assert.assertTrue(finished.gameOver());
+    Assert.assertEquals(2, finished.players().get(0).score());
+  }
+
+  @Test
   public void undoCanBeRepeatedAcrossSuccessfulDrafts() {
     GameService service = new GameService();
     GameStateResponse initial = service.startGame(List.of("Alice", "Bob"), true);

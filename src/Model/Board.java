@@ -23,7 +23,7 @@ public class Board {
   private final List<Tile> floorLine;
   private final Map<Integer, int[]> plannedWallPositions;
   private final Map<Tile, Integer> deferredDiscards;
-  private int score;
+  private int baseScore;
 
   /**
    * Creates an empty player board.
@@ -32,7 +32,7 @@ public class Board {
    */
   public Board(boolean simple) {
     this.simple = simple;
-    this.score = 0;
+    this.baseScore = 0;
     this.wall = new Tile[WALL_SIZE][WALL_SIZE];
     this.floorLine = new ArrayList<>();
     this.plannedWallPositions = new HashMap<>();
@@ -45,7 +45,7 @@ public class Board {
 
   private Board(Board source) {
     this(source.simple);
-    this.score = source.score;
+    this.baseScore = source.baseScore;
     for (int row = 0; row < WALL_SIZE; row++) {
       System.arraycopy(source.wall[row], 0, wall[row], 0, WALL_SIZE);
       PatternLine sourceLine = source.patternLines[row];
@@ -70,12 +70,13 @@ public class Board {
   }
 
   /**
-   * Returns this player's current score, including bonuses already achieved.
+   * Returns this player's current score, including wall bonuses. Floor penalties
+   * apply only to the base score.
    *
    * @return the current score
    */
   public int getScore() {
-    return score;
+    return baseScore + calculateBonusPoints();
   }
 
   /**
@@ -287,9 +288,9 @@ public class Board {
    * @return points scored by the newly placed wall tiles
    */
   public int resolveScore() {
-    int previousScore = score;
+    int previousScore = getScore();
     resolveCompletedLines(deferredDiscards);
-    return score - previousScore;
+    return getScore() - previousScore;
   }
 
   /**
@@ -348,7 +349,7 @@ public class Board {
 
   Map<Tile, Integer> resolveRound() {
     resolveCompletedLines(deferredDiscards);
-    score = scoreAfterFloorPenalty();
+    baseScore = baseScoreAfterFloorPenalty();
     for (Tile tile : floorLine) {
       if (tile != Tile.MARKER) {
         addDiscard(deferredDiscards, tile, 1);
@@ -365,17 +366,18 @@ public class Board {
     for (PatternLine line : projected.patternLines) {
       unfinishedPatternTiles += line.getCount();
     }
+    int bonusPoints = projected.calculateBonusPoints();
     return new RoundProjection.Player(
-        projected.score,
-        projected.scoreAfterFloorPenalty(),
-        projected.calculateBonusPoints(),
+        projected.baseScore + bonusPoints,
+        projected.baseScoreAfterFloorPenalty() + bonusPoints,
+        bonusPoints,
         projected.getFloorPenalty(),
         unfinishedPatternTiles,
         projected.wallRowSpacesRemaining());
   }
 
-  private int scoreAfterFloorPenalty() {
-    return Math.max(0, score + getFloorPenalty());
+  private int baseScoreAfterFloorPenalty() {
+    return Math.max(0, baseScore + getFloorPenalty());
   }
 
   boolean hasCompletedRow() {
@@ -418,10 +420,8 @@ public class Board {
         int overflow = addToFloor(tile, line.getCount());
         addDiscard(discards, tile, overflow);
       } else {
-        int previousBonusPoints = calculateBonusPoints();
         wall[position[0]][position[1]] = tile;
-        score += scorePlacement(position[0], position[1]);
-        score += calculateBonusPoints() - previousBonusPoints;
+        baseScore += scorePlacement(position[0], position[1]);
         addDiscard(discards, tile, line.getCount() - 1);
       }
       plannedWallPositions.remove(lineIndex);
