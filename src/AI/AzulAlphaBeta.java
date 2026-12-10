@@ -5,8 +5,9 @@ import Model.AzulModel;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 
-/** Depth-limited minimax for classic two-player Azul. */
+/** Minimax for classic two-player Azul. */
 public final class AzulAlphaBeta {
   public static final int DEFAULT_DEPTH = 2;
   private static final Comparator<AzulAction> DESTINATION_ORDER =
@@ -14,26 +15,31 @@ public final class AzulAlphaBeta {
   private final AzulStateEncoder encoder = new AzulStateEncoder();
   private final Evaluator<?> evaluator;
   private final boolean crossesRounds;
-  private final int depth;
+  private final AzulSearchDepth depth;
 
   public AzulAlphaBeta(AzulNnue network, int depth) {
+    this(network, AzulSearchDepth.fixed(depth));
+  }
+
+  public AzulAlphaBeta(AzulNnue network, AzulSearchDepth depth) {
     this(evaluatorFor(network), network.paper() != null, depth);
   }
 
-  private AzulAlphaBeta(Evaluator<?> evaluator, boolean crossesRounds, int depth) {
-    if (depth < 1) {
-      throw new IllegalArgumentException("A positive search depth is required");
-    }
+  private AzulAlphaBeta(Evaluator<?> evaluator, boolean crossesRounds, AzulSearchDepth depth) {
     this.evaluator = evaluator;
     this.crossesRounds = crossesRounds;
-    this.depth = depth;
+    this.depth = Objects.requireNonNull(depth);
   }
 
   static AzulAlphaBeta forPaper(AzulPaperNetwork network, int depth) {
+    return forPaper(network, AzulSearchDepth.fixed(depth));
+  }
+
+  static AzulAlphaBeta forPaper(AzulPaperNetwork network, AzulSearchDepth depth) {
     return new AzulAlphaBeta(paperEvaluator(network), true, depth);
   }
 
-  static AzulAlphaBeta forPaperProjection(int depth) {
+  static AzulAlphaBeta forPaperProjection(AzulSearchDepth depth) {
     return new AzulAlphaBeta((game, seat, parent) -> {
       float projection = AzulNnueFeatures.encode(game, seat).heuristic();
       return new Evaluation<>(null, AzulNnue.estimateProjection(projection), false);
@@ -41,7 +47,20 @@ public final class AzulAlphaBeta {
   }
 
   public AzulAction chooseMove(AzulModel model) {
+    if (depth.exactRound()) {
+      return new AzulRoundSearch(encoder, this::roundEndValue, model).chooseMove(model);
+    }
     return chooseMove(model, evaluator);
+  }
+
+  private float roundEndValue(AzulModel model, int player) {
+    if (crossesRounds) {
+      AzulRoundRefill.finishRound(model);
+      if (model.isGameOver()) {
+        return AzulGameResult.from(model, player).searchValue();
+      }
+    }
+    return evaluator.evaluate(model, player, null).value();
   }
 
   private <A> AzulAction chooseMove(AzulModel model, Evaluator<A> positionEvaluator) {
@@ -62,7 +81,8 @@ public final class AzulAlphaBeta {
     float alpha = Float.NEGATIVE_INFINITY;
     float upperBound = crossesRounds ? Float.POSITIVE_INFINITY : 1.0f;
     for (Candidate<A> candidate : candidates) {
-      float score = minimax(candidate.node(), player, depth - 1, alpha, upperBound, positionEvaluator);
+      float score = minimax(candidate.node(), player, depth.drafts() - 1, alpha, upperBound,
+          positionEvaluator);
       if (score > alpha) {
         alpha = score;
         best = candidate.action();

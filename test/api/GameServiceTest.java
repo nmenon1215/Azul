@@ -12,8 +12,92 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 public class GameServiceTest {
+  @Test
+  public void exactAiReplyRunsInTheBackgroundAndSharesTheHumanUndo() throws Exception {
+    HeldSearchWorker worker = new HeldSearchWorker(false);
+    GameService service = new GameService(worker);
+    try {
+      GameStateResponse configured = configureExactGame(service);
+      GameStateResponse pending = service.draftFromFactory(0, Tile.BLUE, 0);
+      Assert.assertTrue(worker.started.await(5, TimeUnit.SECONDS));
+      Assert.assertTrue(pending.aiThinking());
+      Assert.assertTrue(pending.canUndo());
+      Assert.assertEquals(1, pending.currentPlayerIndex());
+      Assert.assertNull(pending.lastAiMove());
+      Assert.assertEquals(pending, service.getState());
+      Assert.assertThrows(IllegalStateException.class,
+          () -> service.draftFromFactory(1, Tile.BLUE, 0));
+      worker.release.countDown();
+      Assert.assertTrue(worker.completed.await(5, TimeUnit.SECONDS));
+      GameStateResponse completed = service.getState();
+      Assert.assertFalse(completed.aiThinking());
+      Assert.assertEquals(0, completed.currentPlayerIndex());
+      Assert.assertNotNull(completed.lastAiMove());
+      Assert.assertEquals(configured, service.undo());
+    } finally {
+      service.close();
+    }
+  }
+
+  @Test
+  public void undoAndNewGameDiscardPendingExactReplies() throws Exception {
+    for (boolean newGame : List.of(false, true)) {
+      HeldSearchWorker worker = new HeldSearchWorker(false);
+      GameService service = new GameService(worker);
+      try {
+        GameStateResponse configured = configureExactGame(service);
+        Assert.assertTrue(service.draftFromFactory(0, Tile.BLUE, 0).aiThinking());
+        Assert.assertTrue(worker.started.await(5, TimeUnit.SECONDS));
+        GameStateResponse expected;
+        if (newGame) {
+          synchronized (service) {
+            // The worker found a move and is waiting to apply it under the service lock.
+            worker.release.countDown();
+            worker.submitted.get(5, TimeUnit.SECONDS);
+            expected = service.startGame(List.of("Alice", "Bob"), true);
+          }
+        } else {
+          expected = service.undo();
+          Assert.assertEquals(configured, expected);
+        }
+        Assert.assertFalse(expected.aiThinking());
+        worker.release.countDown();
+        Assert.assertTrue(worker.completed.await(5, TimeUnit.SECONDS));
+        Assert.assertEquals(expected, service.getState());
+      } finally {
+        service.close();
+      }
+    }
+  }
+
+  @Test
+  public void failedExactReplyRollsBackTheTriggeringAction() throws Exception {
+    HeldSearchWorker worker = new HeldSearchWorker(true);
+    GameService service = new GameService(worker);
+    try {
+      GameStateResponse configured = configureExactGame(service);
+      Assert.assertTrue(service.draftFromFactory(0, Tile.BLUE, 0).aiThinking());
+      worker.release.countDown();
+      Assert.assertTrue(worker.completed.await(5, TimeUnit.SECONDS));
+      GameStateResponse failed = service.getState();
+      Assert.assertFalse(failed.aiThinking());
+      Assert.assertNotNull(failed.aiSearchError());
+      Assert.assertEquals(configured.factories(), failed.factories());
+      Assert.assertEquals(configured.players(), failed.players());
+      Assert.assertEquals(configured.currentPlayerIndex(), failed.currentPlayerIndex());
+      Assert.assertTrue(service.undo().awaitingFactorySetup());
+    } finally {
+      service.close();
+    }
+  }
+
   @Test
   public void aiRepliesAndUndoRestoresThePositionBeforeBothDrafts() {
     GameService service = new GameService();
@@ -192,6 +276,48 @@ public class GameServiceTest {
       } else {
         service.draftFromCenter(firstColor(state.center()), Board.FLOOR_LINE);
       }
+    }
+  }
+
+  private static GameStateResponse configureExactGame(GameService service) {
+    GameStateResponse initial = service.startGame(List.of("Alice"), true, true, "nnue", "round");
+    return service.setManualFactoryContents(fullFactories(initial, Tile.BLUE));
+  }
+
+  private static final class HeldSearchWorker extends ThreadPoolExecutor {
+    private final CountDownLatch started = new CountDownLatch(1);
+    private final CountDownLatch release = new CountDownLatch(1);
+    private final CountDownLatch completed = new CountDownLatch(1);
+    private final boolean interruptSearch;
+    private Future<?> submitted;
+
+    HeldSearchWorker(boolean interruptSearch) {
+      super(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1));
+      this.interruptSearch = interruptSearch;
+    }
+
+    @Override
+    public void execute(Runnable task) {
+      submitted = (Future<?>) task;
+      super.execute(task);
+    }
+
+    @Override
+    protected void beforeExecute(Thread thread, Runnable task) {
+      started.countDown();
+      try {
+        release.await();
+      } catch (InterruptedException exception) {
+        thread.interrupt();
+      }
+      if (interruptSearch) {
+        thread.interrupt();
+      }
+    }
+
+    @Override
+    protected void afterExecute(Runnable task, Throwable error) {
+      completed.countDown();
     }
   }
 

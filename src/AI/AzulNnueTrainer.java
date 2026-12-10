@@ -20,10 +20,11 @@ final class AzulNnueTrainer {
   private static final float CHECKPOINT_RESIDUAL_WEIGHT = 0.25f;
   private final AzulStateEncoder encoder = new AzulStateEncoder();
 
-  void train(Path directory, int batches, int gamesPerBatch, int depth, long seed)
+  void train(Path directory, int batches, int gamesPerBatch, AzulSearchDepth depth, long seed)
       throws IOException {
     AzulNnue network = AzulNnue.initialize(seed);
     AzulAlphaBeta search = new AzulAlphaBeta(network, depth);
+    System.out.printf("NNUE | depth %s | seed %d%n", depth, seed);
     Random gameSeeds = new Random(seed);
     Random shuffle = new Random(seed ^ 0x9E3779B97F4A7C15L);
     Deque<List<Example>> replay = new ArrayDeque<>();

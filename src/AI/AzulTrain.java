@@ -23,7 +23,7 @@ public final class AzulTrain {
       System.err.println("Usage: AzulTrain <model-directory> [batches] [games-per-batch]"
           + " [simulations-per-move] [seed]");
       System.err.println("       AzulTrain nnue <model-directory> [batches] [games-per-batch]"
-          + " [search-depth] [seed]");
+          + " [search-depth|round] [seed]");
       System.err.println("       " + paperUsage());
       System.exit(2);
     }
@@ -47,7 +47,7 @@ public final class AzulTrain {
     }
     int rounds = parseInt(args, 1, 3, "rounds");
     int games = parseInt(args, 2, 128, "games-per-round");
-    int depth = parseInt(args, 3, AzulAlphaBeta.DEFAULT_DEPTH, "search-depth");
+    AzulSearchDepth depth = parseSearchDepth(args);
     long seed = args.length > 4 ? Long.parseLong(args[4]) : 42L;
     AzulPaperNetwork.Architecture architecture = args.length > 5
         ? AzulPaperNetwork.Architecture.parse(args[5]) : AzulPaperNetwork.Architecture.BASELINE;
@@ -57,21 +57,26 @@ public final class AzulTrain {
 
   private static String paperUsage() {
     return "AzulTrain nnue-paper <model-directory> [rounds] [games-per-round]"
-        + " [search-depth] [seed] [baseline|wide|compact]";
+        + " [search-depth|round] [seed] [baseline|wide|compact]";
   }
 
   private static void trainNnue(String[] args) throws IOException {
     if (args.length < 1 || args.length > 5) {
       throw new IllegalArgumentException("Usage: AzulTrain nnue <model-directory> [batches]"
-          + " [games-per-batch] [search-depth] [seed]");
+          + " [games-per-batch] [search-depth|round] [seed]");
     }
     Path directory = Path.of(args[0]);
     int batches = parseInt(args, 1, 2, "batches");
     int gamesPerBatch = parseInt(args, 2, 10, "games-per-batch");
-    int depth = parseInt(args, 3, AzulAlphaBeta.DEFAULT_DEPTH, "search-depth");
+    AzulSearchDepth depth = parseSearchDepth(args);
     long seed = args.length > 4 ? Long.parseLong(args[4]) : 42L;
     new AzulNnueTrainer().train(directory, batches, gamesPerBatch, depth, seed);
     System.out.println("Saved trained Azul NNUE model to " + directory.toAbsolutePath());
+  }
+
+  private static AzulSearchDepth parseSearchDepth(String[] args) {
+    return args.length > 3 ? AzulSearchDepth.parse(args[3])
+        : AzulSearchDepth.fixed(AzulAlphaBeta.DEFAULT_DEPTH);
   }
 
   private static int parseInt(String[] args, int index, int defaultValue, String name) {

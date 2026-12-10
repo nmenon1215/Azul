@@ -51,6 +51,10 @@ public final class AzulStateEncoder {
   }
 
   public List<AzulAction> legalActions(AzulModel model) {
+    return legalActions(model, (1 << FACTORY_COUNT) - 1);
+  }
+
+  List<AzulAction> legalActions(AzulModel model, int factoryMask) {
     validateModel(model);
     List<AzulAction> result = new ArrayList<>();
     if (model.isGameOver() || model.isRoundOver()) {
@@ -59,8 +63,15 @@ public final class AzulStateEncoder {
 
     Board currentBoard = model.getPlayerBoard(model.getCurrentPlayer());
     Tile[][] wall = currentBoard.getWall();
+    List<PatternLine> lines = new ArrayList<>(WALL_SIZE);
+    for (int row = 0; row < WALL_SIZE; row++) {
+      lines.add(currentBoard.getPatternLine(row));
+    }
     List<Group> factories = model.getFactories();
     for (int source = 0; source <= AzulAction.CENTER_SOURCE; source++) {
+      if (source != AzulAction.CENTER_SOURCE && (factoryMask & (1 << source)) == 0) {
+        continue;
+      }
       Map<Tile, Integer> counts = source == AzulAction.CENTER_SOURCE
           ? model.getCenter() : factories.get(source).getTiles();
       for (Tile tile : COLORS) {
@@ -68,7 +79,7 @@ public final class AzulStateEncoder {
           continue;
         }
         for (int destination = 0; destination <= AzulAction.FLOOR_DESTINATION; destination++) {
-          if (isLegalDestination(currentBoard, wall, destination, tile)) {
+          if (isLegalDestination(lines, wall, destination, tile)) {
             result.add(new AzulAction(source, tile, destination));
           }
         }
@@ -110,11 +121,11 @@ public final class AzulStateEncoder {
     return offset;
   }
 
-  private boolean isLegalDestination(Board board, Tile[][] wall, int destination, Tile tile) {
+  private boolean isLegalDestination(List<PatternLine> lines, Tile[][] wall, int destination, Tile tile) {
     if (destination == AzulAction.FLOOR_DESTINATION) {
       return true;
     }
-    PatternLine line = board.getPatternLine(destination);
+    PatternLine line = lines.get(destination);
     if (line.isFull() || (line.getCount() > 0 && line.getType() != tile)) {
       return false;
     }

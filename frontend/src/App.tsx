@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ApiResponseError,
   createGame,
@@ -22,12 +22,16 @@ function App() {
   const [playAi, setPlayAi] = useState(false);
   const [aiModels, setAiModels] = useState<AiModelOption[]>([]);
   const [opponentModel, setOpponentModel] = useState("");
+  const [exactRound, setExactRound] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
   const [simpleBoard, setSimpleBoard] = useState(true);
   const [manualFactorySetup, setManualFactorySetup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const needsOpponent = playAi && !aiModels.some(({ id }) => id === opponentModel);
+  const actionVersion = useRef(0);
+  const selectedOpponent = aiModels.find(({ id }) => id === opponentModel);
+  const needsOpponent = playAi && !selectedOpponent;
+  const aiThinking = game?.aiThinking ?? false;
 
   useEffect(() => {
     getGame()
@@ -74,7 +78,49 @@ function App() {
     };
   }, [screen, playAi]);
 
+  useEffect(() => {
+    if (screen !== "table" || !aiThinking || busy) {
+      return;
+    }
+    const version = actionVersion.current;
+    const controller = new AbortController();
+    const isCurrent = () => !controller.signal.aborted && version === actionVersion.current;
+    let timer: ReturnType<typeof setTimeout>;
+    let pollFailed = false;
+
+    async function poll() {
+      try {
+        const state = await getGame(controller.signal);
+        if (!isCurrent()) {
+          return;
+        }
+        setGame(state);
+        if (pollFailed) {
+          setError("");
+          pollFailed = false;
+        }
+        if (!state.aiThinking) {
+          return;
+        }
+      } catch (pollError: unknown) {
+        if (!isCurrent()) {
+          return;
+        }
+        pollFailed = true;
+        setError(messageOf(pollError));
+      }
+      timer = setTimeout(() => void poll(), 400);
+    }
+
+    timer = setTimeout(() => void poll(), 400);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [screen, aiThinking, busy]);
+
   async function perform(action: () => Promise<GameState>): Promise<boolean> {
+    actionVersion.current++;
     setBusy(true);
     setError("");
     try {
@@ -94,6 +140,7 @@ function App() {
       setError(playAi ? "Enter your name." : "Enter a name for every player.");
       return;
     }
+    actionVersion.current++;
     setBusy(true);
     setError("");
     try {
@@ -102,6 +149,7 @@ function App() {
         playAi || simpleBoard,
         manualFactorySetup,
         playAi ? opponentModel : undefined,
+        playAi && selectedOpponent?.supportsRoundSearch && exactRound ? "round" : undefined,
       ));
       setScreen("table");
     } catch (startError: unknown) {
@@ -217,7 +265,10 @@ function App() {
                   aria-describedby="ai-wall-style"
                   disabled={busy || loadingModels || aiModels.length === 0}
                   id="opponent-model"
-                  onChange={(event) => setOpponentModel(event.target.value)}
+                  onChange={(event) => {
+                    setOpponentModel(event.target.value);
+                    setExactRound(false);
+                  }}
                   value={opponentModel}
                 >
                   <option value="">
@@ -229,6 +280,23 @@ function App() {
                 </select>
                 <small id="ai-wall-style">AI games use the classic Azul wall.</small>
               </label>
+            )}
+            {playAi && selectedOpponent?.supportsRoundSearch && (
+              <fieldset className="board-options factory-setup-option">
+                <legend>Search depth</legend>
+                <label>
+                  <input
+                    checked={exactRound}
+                    disabled={busy}
+                    onChange={(event) => setExactRound(event.target.checked)}
+                    type="checkbox"
+                  />
+                  <span>
+                    <strong>Exact round search</strong>
+                    <small>Searches to the last draft. Opening moves can take much longer.</small>
+                  </span>
+                </label>
+              </fieldset>
             )}
           </div>
 
@@ -298,9 +366,10 @@ function App() {
   return (
     <AzulTable
       busy={busy}
-      error={error}
+      error={error || game.aiSearchError || ""}
       game={game}
       onBackHome={() => {
+        actionVersion.current++;
         setError("");
         setScreen("home");
       }}

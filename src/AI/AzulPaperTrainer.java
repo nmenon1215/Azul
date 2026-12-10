@@ -29,8 +29,14 @@ final class AzulPaperTrainer {
 
   void train(Path directory, Path existingModels, int rounds, int gamesPerRound, int depth,
       long seed, AzulPaperNetwork.Architecture architecture) throws IOException {
-    if (rounds < 1 || gamesPerRound < 2 || depth < 1) {
-      throw new IllegalArgumentException("Use positive rounds and depth and at least two games per round");
+    train(directory, existingModels, rounds, gamesPerRound, AzulSearchDepth.fixed(depth), seed,
+        architecture);
+  }
+
+  void train(Path directory, Path existingModels, int rounds, int gamesPerRound, AzulSearchDepth depth,
+      long seed, AzulPaperNetwork.Architecture architecture) throws IOException {
+    if (rounds < 1 || gamesPerRound < 2) {
+      throw new IllegalArgumentException("Use positive rounds and at least two games per round");
     }
     Files.createDirectories(directory);
     try (var entries = Files.list(directory)) {
@@ -40,7 +46,7 @@ final class AzulPaperTrainer {
     }
     try (BufferedWriter report = Files.newBufferedWriter(directory.resolve("training.log"),
         StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-      log(report, "Paper NNUE %s | rounds %d | games per round %d | depth %d | seed %d",
+      log(report, "Paper NNUE %s | rounds %d | games per round %d | depth %s | seed %d",
           architecture.name().toLowerCase(Locale.ROOT), rounds, gamesPerRound, depth, seed);
       AzulAlphaBeta teacher = AzulAlphaBeta.forPaperProjection(depth);
       benchmarkStart(teacher, existingModels, depth, seed, report);
@@ -72,7 +78,7 @@ final class AzulPaperTrainer {
     }
   }
 
-  private static void benchmarkStart(AzulAlphaBeta teacher, Path models, int depth, long seed,
+  private static void benchmarkStart(AzulAlphaBeta teacher, Path models, AzulSearchDepth depth, long seed,
       BufferedWriter report) throws IOException {
     for (String name : List.of("nnue", "my-nnue")) {
       Path checkpoint = models.resolve(name);
@@ -173,7 +179,7 @@ final class AzulPaperTrainer {
   }
 
   private static Candidate selectRoundWinner(List<Candidate> shortlist, AzulAlphaBeta teacher,
-      int depth, long seed, BufferedWriter report) throws IOException {
+      AzulSearchDepth depth, long seed, BufferedWriter report) throws IOException {
     log(report, "Checkpoint screening | first seed %d", seed);
     List<Screening> scores = new ArrayList<>();
     for (Candidate candidate : shortlist) {
@@ -203,7 +209,7 @@ final class AzulPaperTrainer {
     return firstPoints > secondPoints ? first.candidate() : second.candidate();
   }
 
-  private static Candidate selectAcrossRounds(List<Candidate> winners, int depth, long seed,
+  private static Candidate selectAcrossRounds(List<Candidate> winners, AzulSearchDepth depth, long seed,
       BufferedWriter report) throws IOException {
     if (winners.size() == 1) {
       return winners.get(0);

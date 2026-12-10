@@ -17,6 +17,8 @@ import api.GameDtos.PlayerState;
 
 import jakarta.annotation.PreDestroy;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayDeque;
@@ -25,11 +27,30 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 @Service
 public class GameService {
   private static final int AI_PLAYER_INDEX = 1;
+  private static final Logger LOG = LoggerFactory.getLogger(GameService.class);
+  private final ThreadPoolExecutor roundSearchWorker;
   private GameSession game;
+
+  public GameService() {
+    this(new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1), work -> {
+      Thread worker = new Thread(work, "azul-round-search");
+      worker.setDaemon(true);
+      return worker;
+    }));
+  }
+
+  GameService(ThreadPoolExecutor roundSearchWorker) {
+    this.roundSearchWorker = roundSearchWorker;
+  }
 
   public synchronized GameStateResponse startGame(List<String> requestedNames, boolean simpleBoard) {
     return startGame(requestedNames, simpleBoard, false);
@@ -43,6 +64,19 @@ public class GameService {
   public synchronized GameStateResponse startGame(
       List<String> requestedNames, boolean simpleBoard, boolean manualFactorySetup,
       String opponentModel) {
+    return startGame(requestedNames, simpleBoard, manualFactorySetup, opponentModel, null);
+  }
+
+  public synchronized GameStateResponse startGame(
+      List<String> requestedNames, boolean simpleBoard, boolean manualFactorySetup,
+      String opponentModel, String aiSearch) {
+    boolean exactRound = "round".equals(aiSearch);
+    if (aiSearch != null && !exactRound && !"fixed".equals(aiSearch)) {
+      throw new IllegalArgumentException("AI search must be fixed or round");
+    }
+    if (exactRound && opponentModel == null) {
+      throw new IllegalArgumentException("Exact round search requires an NNUE opponent");
+    }
     if (opponentModel != null) {
       if (requestedNames == null || requestedNames.size() != 1 || !simpleBoard) {
         throw new IllegalArgumentException("AI games require one human player and the classic wall");
@@ -59,13 +93,15 @@ public class GameService {
     }
     int playerCount = opponentModel == null ? names.size() : 2;
     AzulModel model = new AzulModel(playerCount, simpleBoard, manualFactorySetup);
-    AiOpponent opponent = opponentModel == null ? null : AiOpponent.load(opponentModel, model);
+    AiOpponent opponent = opponentModel == null ? null
+        : AiOpponent.load(opponentModel, model, exactRound);
     if (opponent != null) {
       names.add("AI (" + opponent.option().label() + ")");
     }
     GameSession previousGame = game;
     game = new GameSession(names, model, manualFactorySetup, opponent);
     if (previousGame != null) {
+      cancelAiSearch(previousGame);
       previousGame.closeOpponent();
     }
     return currentState();
@@ -119,11 +155,16 @@ public class GameService {
     if (game.history.isEmpty()) {
       throw new IllegalStateException("There is no game action to undo");
     }
+    cancelAiSearch(game);
     game.restore(game.history.pop());
+    game.aiSearchError = null;
     return currentState();
   }
 
   private void applyAction(Runnable action) {
+    if (game.pendingAiMove != null) {
+      throw new IllegalStateException("The AI is still choosing a draft");
+    }
     Snapshot before = new Snapshot(game.model.copy(), game.lastAiMove);
     try {
       action.run();
@@ -134,6 +175,7 @@ public class GameService {
       throw exception;
     }
     game.history.push(before);
+    game.aiSearchError = null;
   }
 
   private void playAiTurn() {
@@ -142,9 +184,74 @@ public class GameService {
         || game.model.isAwaitingFactorySetup()) {
       return;
     }
-    AzulAction move = game.opponent.chooseMove(game.model, game.history.size());
-    move.apply(game.model);
-    game.lastAiMove = new AiMove(
+    if (game.opponent.exactRound()) {
+      startAiSearch(game);
+    } else {
+      applyAiMove(game, game.opponent.chooseMove(game.model, game.history.size()));
+    }
+  }
+
+  private void startAiSearch(GameSession session) {
+    Object token = new Object();
+    AzulModel position = session.model.copy();
+    int actionNumber = session.history.size();
+    FutureTask<AzulAction> task = new FutureTask<>(
+        () -> session.opponent.chooseMove(position, actionNumber)) {
+      @Override
+      protected void done() {
+        if (isCancelled()) {
+          return;
+        }
+        try {
+          completeAiSearch(session, token, get(), null);
+        } catch (ExecutionException exception) {
+          completeAiSearch(session, token, null, exception.getCause());
+        } catch (InterruptedException exception) {
+          Thread.currentThread().interrupt();
+          completeAiSearch(session, token, null, exception);
+        }
+      }
+    };
+    session.pendingAiMove = new PendingAiMove(token, task);
+    try {
+      roundSearchWorker.execute(task);
+    } catch (RuntimeException exception) {
+      session.pendingAiMove = null;
+      throw exception;
+    }
+  }
+
+  private synchronized void completeAiSearch(GameSession session, Object token, AzulAction move,
+      Throwable failure) {
+    if (game != session || session.pendingAiMove == null || session.pendingAiMove.token() != token) {
+      return;
+    }
+    session.pendingAiMove = null;
+    if (failure == null) {
+      try {
+        applyAiMove(session, move);
+        return;
+      } catch (RuntimeException exception) {
+        failure = exception;
+      }
+    }
+    session.restore(session.history.pop());
+    session.aiSearchError = "AI search failed. Try the move again.";
+    LOG.warn("Could not complete exact Azul round search", failure);
+  }
+
+  private void cancelAiSearch(GameSession session) {
+    if (session.pendingAiMove != null) {
+      FutureTask<AzulAction> task = session.pendingAiMove.task();
+      session.pendingAiMove = null;
+      task.cancel(true);
+      roundSearchWorker.remove(task);
+    }
+  }
+
+  private static void applyAiMove(GameSession session, AzulAction move) {
+    move.apply(session.model);
+    session.lastAiMove = new AiMove(
         move.getSource() == AzulAction.CENTER_SOURCE ? null : move.getSource(),
         move.getTile(),
         move.getDestination() == AzulAction.FLOOR_DESTINATION
@@ -154,8 +261,10 @@ public class GameService {
   @PreDestroy
   synchronized void close() {
     if (game != null) {
+      cancelAiSearch(game);
       game.closeOpponent();
     }
+    roundSearchWorker.shutdownNow();
   }
 
   private void requireGame() {
@@ -230,10 +339,15 @@ public class GameService {
         model.getBag(),
         model.getBowl(),
         players,
-        game.lastAiMove);
+        game.lastAiMove,
+        game.pendingAiMove != null,
+        game.aiSearchError);
   }
 
   private record Snapshot(AzulModel model, AiMove lastAiMove) {
+  }
+
+  private record PendingAiMove(Object token, FutureTask<AzulAction> task) {
   }
 
   private static final class GameSession {
@@ -244,6 +358,8 @@ public class GameService {
     private AzulModel model;
     private AzulController controller;
     private AiMove lastAiMove;
+    private PendingAiMove pendingAiMove;
+    private String aiSearchError;
 
     private GameSession(
         List<String> playerNames, AzulModel model, boolean manualFactorySetup, AiOpponent opponent) {

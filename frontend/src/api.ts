@@ -39,8 +39,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export function getGame(): Promise<GameState> {
-  return request<GameState>("/api/game");
+export function getGame(signal?: AbortSignal): Promise<GameState> {
+  return request<GameState>("/api/game", { signal, cache: "no-store" });
 }
 
 export function getAiModels(): Promise<AiModelOption[]> {
@@ -52,10 +52,11 @@ export function createGame(
   simpleBoard: boolean,
   manualFactorySetup: boolean,
   opponentModel?: string,
+  aiSearch?: "round",
 ): Promise<GameState> {
   return request<GameState>("/api/game", {
     method: "POST",
-    body: JSON.stringify({ playerNames, simpleBoard, manualFactorySetup, opponentModel }),
+    body: JSON.stringify({ playerNames, simpleBoard, manualFactorySetup, opponentModel, aiSearch }),
   });
 }
 

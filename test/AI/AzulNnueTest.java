@@ -3,6 +3,7 @@ package AI;
 import Model.AzulModel;
 import Model.Board;
 import Model.Tile;
+
 import api.GameRestController;
 import api.GameService;
 import org.junit.Assert;
@@ -10,6 +11,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
@@ -209,6 +211,114 @@ public class AzulNnueTest {
     Assert.assertTrue(new AzulGameResult(1, -5).searchValue()
         > new AzulGameResult(0, 1).searchValue());
     Assert.assertTrue(new AzulGameResult(0, 1).searchValue() > 1.0f);
+  }
+
+  @Test
+  public void exactSearchMatchesExhaustiveMinimaxWhenTheCenterCanRefill() {
+    AzulModel game = new AzulModel(2, true, 17L, true);
+    List<Tile> blue = Collections.nCopies(4, Tile.BLUE);
+    game.setManualFactoryContents(List.of(blue, blue, blue,
+        List.of(Tile.BLUE, Tile.BLUE, Tile.BLUE, Tile.RED),
+        List.of(Tile.RED, Tile.RED, Tile.BLACK, Tile.BLACK)));
+    for (int factory = 0; factory < 4; factory++) {
+      game.takeFromFactory(factory, Tile.BLUE, Board.FLOOR_LINE);
+    }
+    AzulModel takeCenterFirst = game.copy();
+    takeCenterFirst.takeFromCenter(Tile.RED, 0);
+    takeCenterFirst.takeFromFactory(4, Tile.BLACK, 0);
+    Assert.assertFalse(takeCenterFirst.isRoundOver());
+    AzulModel takeFactoryFirst = game.copy();
+    takeFactoryFirst.takeFromFactory(4, Tile.BLACK, 0);
+    takeFactoryFirst.takeFromCenter(Tile.RED, 0);
+    Assert.assertTrue(takeFactoryFirst.isRoundOver());
+    Assert.assertNotEquals(takeCenterFirst.getNextStartingPlayer(), takeFactoryFirst.getNextStartingPlayer());
+
+    AzulNnue legacy = AzulNnue.initialize(17L);
+    AzulPaperNetwork paper = AzulPaperNetwork.initialize(AzulPaperNetwork.Architecture.COMPACT, 2L);
+    assertExactOptimum(game, new AzulAlphaBeta(legacy, AzulSearchDepth.ROUND),
+        (leaf, seat) -> referenceValue(legacy, leaf, seat, 0));
+    AzulRoundSearch.RoundEvaluator paperValue = (leaf, seat) -> {
+      AzulRoundRefill.finishRound(leaf);
+      return paperReferenceValue(paper, leaf, seat, 0);
+    };
+    float optimum = assertExactOptimum(game, AzulAlphaBeta.forPaper(paper, AzulSearchDepth.ROUND),
+        paperValue);
+    AzulModel fixedDepthChild = game.copy();
+    AzulAlphaBeta.forPaper(paper, 2).chooseMove(game).apply(fixedDepthChild);
+    Assert.assertTrue(roundReferenceValue(fixedDepthChild, game.getCurrentPlayer(), paperValue) < optimum);
+  }
+
+  @Test
+  public void exactSearchHandlesIdenticalFactoriesAndTerminalRounds() {
+    AzulModel game = new AzulModel(2, true, 17L, true);
+    for (Tile color : List.of(Tile.BLUE, Tile.YELLOW, Tile.RED, Tile.BLACK)) {
+      game.setManualFactoryContents(Collections.nCopies(5, Collections.nCopies(4, color)));
+      game.takeFromFactory(0, color, 0);
+      for (int factory = 1; factory < 5; factory++) {
+        game.takeFromFactory(factory, color, Board.FLOOR_LINE);
+      }
+      game.finishRound(true);
+    }
+    game.setManualFactoryContents(Collections.nCopies(5, Collections.nCopies(4, Tile.ICE)));
+    for (int factory = 0; factory < 3; factory++) {
+      game.takeFromFactory(factory, Tile.ICE, Board.FLOOR_LINE);
+    }
+    AzulPaperNetwork paper = AzulPaperNetwork.initialize(AzulPaperNetwork.Architecture.COMPACT, 17L);
+    AzulAlphaBeta search = AzulAlphaBeta.forPaper(paper, AzulSearchDepth.ROUND);
+    assertExactOptimum(game, search, (leaf, seat) -> {
+      AzulRoundRefill.finishRound(leaf);
+      return paperReferenceValue(paper, leaf, seat, 0);
+    });
+    Assert.assertEquals(3, search.chooseMove(game).getSource());
+    game.takeFromFactory(3, Tile.ICE, Board.FLOOR_LINE);
+    Assert.assertEquals(new AzulAction(4, Tile.ICE, 0), search.chooseMove(game));
+    Assert.assertEquals(new AzulAction(4, Tile.ICE, 0),
+        new AzulAlphaBeta(AzulNnue.initialize(17L), AzulSearchDepth.ROUND).chooseMove(game));
+  }
+
+  @Test
+  public void roundDepthArgumentKeepsNumericAndTournamentOptionsCompatible() throws Exception {
+    Assert.assertEquals(AzulSearchDepth.fixed(2), AzulSearchDepth.parse("2"));
+    Assert.assertEquals(AzulSearchDepth.ROUND, AzulSearchDepth.parse("round"));
+    Assert.assertThrows(IllegalArgumentException.class, () -> AzulSearchDepth.parse("0"));
+    Assert.assertThrows(IllegalArgumentException.class, () -> AzulSearchDepth.parse("-1"));
+    Assert.assertThrows(IllegalArgumentException.class,
+        () -> AzulTournament.main(new String[] {"round:uniform", "uniform"}));
+    Path occupied = temporaryFolder.newFolder().toPath();
+    Files.createFile(occupied.resolve("existing-file"));
+    IOException exception = Assert.assertThrows(IOException.class, () -> AzulTrain.main(new String[] {
+        "nnue-paper", occupied.toString(), "1", "2", "round", "17", "compact"
+    }));
+    Assert.assertTrue(exception.getMessage().contains("Choose a new or empty training directory"));
+  }
+
+  private float assertExactOptimum(AzulModel game, AzulAlphaBeta search,
+      AzulRoundSearch.RoundEvaluator evaluator) {
+    int player = game.getCurrentPlayer();
+    float[] original = encoder.encode(game);
+    AzulAction chosen = search.chooseMove(game);
+    Assert.assertTrue(encoder.legalActions(game).contains(chosen));
+    Assert.assertArrayEquals(original, encoder.encode(game), 0.0f);
+    AzulModel child = game.copy();
+    chosen.apply(child);
+    float optimum = roundReferenceValue(game, player, evaluator);
+    Assert.assertEquals(optimum, roundReferenceValue(child, player, evaluator), 0.0f);
+    return optimum;
+  }
+
+  private float roundReferenceValue(AzulModel game, int player, AzulRoundSearch.RoundEvaluator evaluator) {
+    if (game.isRoundOver()) {
+      return evaluator.evaluate(game, player);
+    }
+    boolean maximizing = game.getCurrentPlayer() == player;
+    float best = maximizing ? Float.NEGATIVE_INFINITY : Float.POSITIVE_INFINITY;
+    for (AzulAction action : encoder.legalActions(game)) {
+      AzulModel child = game.copy();
+      action.apply(child);
+      float value = roundReferenceValue(child, player, evaluator);
+      best = maximizing ? Math.max(best, value) : Math.min(best, value);
+    }
+    return best;
   }
 
   private float paperReferenceValue(AzulPaperNetwork network, AzulModel model, int player, int depth) {

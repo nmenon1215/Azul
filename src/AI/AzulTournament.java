@@ -24,7 +24,8 @@ public final class AzulTournament {
               + " [seed-pairs] [simulations-per-move] [seed] [nnue-search-depth]\n"
               + "       AzulTournament round-robin <seed-pairs> <simulations-per-move> <seed>"
               + " <nnue-search-depth> <agent> <agent> [agent ...]\n"
-              + "Agents: model-directory, uniform, heuristic, or paper-heuristic");
+              + "Agents: model-directory, uniform, heuristic, or paper-heuristic\n"
+              + "Prefix alpha-beta agents with round: for exact current-round search");
     }
     int offset = roundRobin ? 1 : 2;
     String[] entrants = roundRobin ? Arrays.copyOfRange(args, 5, args.length) : Arrays.copyOf(args, 2);
@@ -73,18 +74,30 @@ public final class AzulTournament {
 
   private static Agent loadAgent(String argument, int depth)
       throws IOException, MalformedModelException {
+    String prefix = "round:";
+    boolean exactRound = argument.startsWith(prefix);
+    if (exactRound) {
+      argument = argument.substring(prefix.length());
+      if (argument.isEmpty() || "uniform".equals(argument)) {
+        throw new IllegalArgumentException("round: requires an alpha-beta agent");
+      }
+    }
+    AzulSearchDepth searchDepth = exactRound ? AzulSearchDepth.ROUND : AzulSearchDepth.fixed(depth);
     if ("uniform".equals(argument)) {
       return new Agent(null, null);
     }
     if ("heuristic".equals(argument)) {
-      return new Agent(new AzulAlphaBeta(AzulNnue.initialize(0L), depth), null);
+      return new Agent(new AzulAlphaBeta(AzulNnue.initialize(0L), searchDepth), null);
     }
     if ("paper-heuristic".equals(argument)) {
-      return new Agent(AzulAlphaBeta.forPaperProjection(depth), null);
+      return new Agent(AzulAlphaBeta.forPaperProjection(searchDepth), null);
     }
     Path directory = Path.of(argument);
     if (Files.isRegularFile(directory.resolve(AzulNnue.CHECKPOINT))) {
-      return new Agent(new AzulAlphaBeta(AzulNnue.load(directory), depth), null);
+      return new Agent(new AzulAlphaBeta(AzulNnue.load(directory), searchDepth), null);
+    }
+    if (exactRound) {
+      throw new IllegalArgumentException("round: requires an NNUE checkpoint or heuristic agent");
     }
     return new Agent(null, AzulPolicyValueNetwork.load(directory));
   }

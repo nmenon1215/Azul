@@ -20,10 +20,11 @@ public final class GameDtos {
       @NotNull @Size(min = 1, max = 4) List<@NotBlank String> playerNames,
       Boolean simpleBoard,
       Boolean manualFactorySetup,
-      String opponentModel) {
+      String opponentModel,
+      String aiSearch) {
   }
 
-  public record AiModelOption(String id, String label) {
+  public record AiModelOption(String id, String label, boolean supportsRoundSearch) {
   }
 
   public record AiMove(Integer factoryIndex, Tile tile, int patternLineIndex) {
@@ -70,7 +71,9 @@ public final class GameDtos {
       Map<Tile, Integer> bag,
       Map<Tile, Integer> bowl,
       List<PlayerState> players,
-      AiMove lastAiMove) {
+      AiMove lastAiMove,
+      boolean aiThinking,
+      String aiSearchError) {
   }
 
   public record FactoryState(int index, Map<Tile, Integer> tiles) {

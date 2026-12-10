@@ -82,6 +82,28 @@ public class GameRestControllerTest {
   }
 
   @Test
+  public void exposesAndValidatesRoundSearchSupport() throws Exception {
+    mockMvc.perform(get("/api/game/ai-models"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[?(@.id == 'nnue')].supportsRoundSearch", hasItems(true)))
+        .andExpect(jsonPath("$[?(@.id == 'uniform')].supportsRoundSearch", hasItems(false)));
+
+    mockMvc.perform(post("/api/game")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"playerNames\":[\"Alice\"],\"opponentModel\":\"uniform\",\"aiSearch\":\"round\"}"))
+        .andExpect(status().isBadRequest());
+    mockMvc.perform(post("/api/game")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"playerNames\":[\"Alice\"],\"opponentModel\":\"nnue\",\"aiSearch\":\"bogus\"}"))
+        .andExpect(status().isBadRequest());
+    mockMvc.perform(post("/api/game")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"playerNames\":[\"Alice\"],\"opponentModel\":\"nnue\",\"aiSearch\":\"round\"}"))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.aiThinking").value(false));
+  }
+
+  @Test
   public void createsGameAndReportsPlayerNames() throws Exception {
     mockMvc.perform(post("/api/game")
             .contentType(MediaType.APPLICATION_JSON)

@@ -4,6 +4,7 @@ export type Color = Exclude<Tile, "MARKER">;
 export interface AiModelOption {
   id: string;
   label: string;
+  supportsRoundSearch: boolean;
 }
 
 export interface AiMove {
@@ -70,4 +71,6 @@ export interface GameState {
   bowl: Partial<Record<Tile, number>>;
   players: PlayerState[];
   lastAiMove: AiMove | null;
+  aiThinking: boolean;
+  aiSearchError: string | null;
 }

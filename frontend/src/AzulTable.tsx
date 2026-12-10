@@ -117,7 +117,7 @@ function AzulTable({
   const aiOpponent = game.players.find((player) => player.aiModel);
   const bottomPlayerIndex = aiOpponent ? 0 : game.currentPlayerIndex;
   const activePlayer = game.players[bottomPlayerIndex];
-  const canDraft = !busy && !game.roundOver && !game.gameOver
+  const canDraft = !busy && !game.aiThinking && !game.roundOver && !game.gameOver
     && !game.awaitingFactorySetup && game.currentPlayerIndex === bottomPlayerIndex;
   const lastAiMove = game.lastAiMove;
   const aiMoveSource = lastAiMove?.factoryIndex == null
@@ -216,7 +216,8 @@ function AzulTable({
                 ? "The final wall is complete"
                 : game.roundOver
                   ? "The factories are empty"
-                  : aiOpponent ? "Your turn" : `${game.currentPlayerName} is choosing tiles`}
+                  : game.aiThinking ? "AI is thinking"
+                    : aiOpponent ? "Your turn" : `${game.currentPlayerName} is choosing tiles`}
             </strong>
             {game.gameOver && <span>Final scores are shown around the table.</span>}
             {game.roundOver && !game.gameOver && (
@@ -253,7 +254,7 @@ function AzulTable({
       {error && <ErrorBanner message={error} />}
 
       <section
-        aria-busy={busy}
+        aria-busy={busy || game.aiThinking}
         className={`azul-table players-${game.numPlayers} ${
           game.awaitingFactorySetup ? "factory-setup-table" : ""
         }`}

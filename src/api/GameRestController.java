@@ -37,7 +37,8 @@ public class GameRestController {
         && request.manualFactorySetup();
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(gameService.startGame(
-            request.playerNames(), simpleBoard, manualFactorySetup, request.opponentModel()));
+            request.playerNames(), simpleBoard, manualFactorySetup, request.opponentModel(),
+            request.aiSearch()));
   }
 
   @GetMapping("/ai-models")

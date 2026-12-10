@@ -117,6 +117,24 @@ foreach ($azulOpponent in 'models/nnue', 'models/my-nnue', 'paper-heuristic', 'u
 }
 ```
 
+#### Exact round search
+
+Use `round` in the search depth slot for either NNUE trainer. The search follows
+each position through its last draft of the current round. Paper NNUE evaluates
+the scored result using its deterministic factory refill, then stops before the
+next draft. Opening searches can take much longer than the final drafts, so try
+a single seat-swapped seed before committing to a training run.
+
+```powershell
+mvn compile exec:java "-Dexec.mainClass=AI.AzulTournament" "-Dexec.args=round:models/paper-wide models/paper-wide 1 100 3000042 2"
+mvn compile exec:java "-Dexec.mainClass=AI.AzulTrain" "-Dexec.args=nnue-paper models/paper-wide-round 3 128 round 42 wide"
+```
+
+In a tournament, `round:` applies only to the named agent. In web play, select
+an NNUE opponent and enable **Exact round search**. The table shows when the AI
+is thinking, and you can undo the triggering move or leave the table while the
+search runs.
+
 ### NNUE with alpha-beta search
 
 Train a value network for classic two-player Azul with:
